@@ -280,7 +280,12 @@ func (c *Controller) Run(ctx context.Context) {
 					_, err = c.QueueDashboard(ctx, state.Version, c.InitialDomain, "system")
 				}
 				if err == nil {
-					err = c.syncProxy(ctx, LocalServerID, nil)
+					var ingress db.IngressState
+					ingress, err = c.Store.IngressState(ctx, LocalServerID)
+					// The migration worker validates the switch from the current listeners.
+					if err == nil && ingress.Mode != "pending" {
+						err = c.syncProxy(ctx, LocalServerID, nil)
+					}
 				}
 			}
 			if err == nil {
@@ -298,7 +303,7 @@ func (c *Controller) Run(ctx context.Context) {
 		wg.Add(1)
 		go func() { defer wg.Done(); c.controlNetworkLoop(ctx) }()
 	}
-	ops := []string{"application-automation", "application-restart", "application-stop", "git-event", "domain", "proxy", "proxy-settings", "provision", "prune", "notify", "preview-cleanup", "drain", "resource-delete", "server-delete", "deployment-delete", "network-create", "network-delete", "dashboard-apply", "dashboard-retire"}
+	ops := []string{"application-automation", "application-restart", "application-stop", "git-event", "domain", "proxy", "proxy-settings", "ingress-discovery", "ingress-migration", "provision", "prune", artifactJob, "notify", "preview-cleanup", "drain", "resource-delete", "server-delete", "deployment-delete", "network-create", "network-delete", "dashboard-apply", "dashboard-retire"}
 	// Long builds and DNS challenges cannot monopolize metric sampling or all
 	// operational workers. Every lane still uses the same durable job leases.
 	for _, kinds := range [][]string{{"deploy"}, {"deploy"}, ops, ops, {"metrics"}, {"job-reconcile"}, {"job-reconcile"}} {
@@ -384,7 +389,7 @@ func (c *Controller) runJob(parent context.Context, j model.Job, worker string) 
 	if j.Kind == "resource-delete" || j.Kind == "server-delete" {
 		lock = "deletion:" + j.ResourceID
 	}
-	if j.Kind == "proxy" || j.Kind == "proxy-settings" || j.Kind == "metrics" || j.Kind == "provision" {
+	if j.Kind == "proxy" || j.Kind == "proxy-settings" || j.Kind == "ingress-migration" || j.Kind == "metrics" || j.Kind == "provision" {
 		lock = "server:" + j.ResourceID
 	}
 	var acquired bool
@@ -415,7 +420,8 @@ func (c *Controller) runJob(parent context.Context, j model.Job, worker string) 
 		}
 	}()
 	resource, lookupErr := c.Store.Resource(ctx, j.ResourceID)
-	if j.Kind != "job-reconcile" && j.Kind != "resource-delete" && j.Kind != "server-delete" && (errors.Is(lookupErr, pgx.ErrNoRows) || (lookupErr == nil && model.IsDeleting(resource))) {
+	if j.Kind != "job-reconcile" && j.Kind != "resource-delete" && j.Kind != "server-delete" &&
+		(errors.Is(lookupErr, pgx.ErrNoRows) && j.Kind != artifactJob || lookupErr == nil && model.IsDeleting(resource)) {
 		_ = c.Store.Finish(context.WithoutCancel(parent), j, worker, nil)
 		return
 	}
@@ -500,12 +506,23 @@ func (c *Controller) runJob(parent context.Context, j model.Job, worker string) 
 		e = c.syncProxy(ctx, j.ResourceID, nil)
 	case "proxy-settings":
 		e = c.applyProxySettings(ctx, j)
+	case "ingress-migration":
+		e = c.migrateIngress(ctx, j.ResourceID)
+	case "ingress-discovery":
+		e = c.discoverServerIngress(ctx, j.ResourceID)
 	case "provision":
 		e = c.provision(ctx, j.ResourceID)
 	case "metrics":
 		e = c.metrics(ctx, j.ResourceID)
 	case "prune":
 		e = c.prune(ctx, j.ResourceID)
+	case artifactJob:
+		var payload struct {
+			DeploymentID string `json:"deploymentId"`
+		}
+		if e = json.Unmarshal(j.Payload, &payload); e == nil {
+			e = c.reconcileReleaseArtifacts(ctx, payload.DeploymentID, j.ResourceID)
+		}
 	case "notify":
 		e = c.notify(ctx, j)
 	case "preview-cleanup":
@@ -594,6 +611,10 @@ func (c *Controller) provision(ctx context.Context, id string) error {
 	e = client.Run(ctx, remote.Command("sh", "-c", remote.Provision), nil, &log)
 	detail := map[string]string{"result": log.String()}
 	_ = c.Store.Audit(ctx, "system", "server.provision", id, "", detail)
+	if e == nil {
+		_ = c.DiscoverServerIngress(ctx, id)
+		_ = c.Store.QueueIngressMigration(ctx, id)
+	}
 	return e
 }
 
@@ -739,10 +760,16 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 		if err := c.deploymentFence(renderCtx, id); err != nil {
 			return err
 		}
-		return c.cleanupComposeServices(renderCtx, release, snapshot.Resource.Version, config, log)
+		return c.stageComposeCleanup(renderCtx, release, snapshot.Resource.Version, config)
 	}, Remote: client, Log: log, Dial: client.DialContext, PrepareNetworks: c.prepareNetworks, ValidateConfig: c.validateRenderedNetworks, Guard: func(guardCtx context.Context) error { return c.deploymentFence(guardCtx, id) }}
 	old, oldErr := c.Store.Active(ctx, d.AppID)
-	r := model.Release{ID: id, DeploymentID: id, AppID: d.AppID, TeamID: snapshot.Resource.TeamID, ServerID: snapshot.App.ServerID, App: snapshot.App, Env: snapshot.Env, BuildSecrets: snapshot.BuildSecrets, Routes: snapshot.Routes, Directory: remote.Root + "/releases/" + id, CreatedAt: time.Now()}
+	r := model.Release{ID: id, DeploymentID: id, AppID: d.AppID, TeamID: snapshot.Resource.TeamID, ServerID: snapshot.App.ServerID, App: snapshot.App, Env: snapshot.Env, BuildSecrets: snapshot.BuildSecrets, Routes: snapshot.Routes, Directory: releaseDirectory(id), CreatedAt: time.Now()}
+	var hostLock *remote.DeploymentLock
+	defer func() {
+		if hostLock != nil {
+			hostLock.Release(ctx)
+		}
+	}()
 	changed := false
 	stopLogs := func() {}
 	freshStarted := false
@@ -768,6 +795,7 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 			log.emit("Deployment cancelled by Stop; automatic recovery skipped")
 			log.Flush()
 			_ = c.Store.Stage(update, id, "cancelled", "cancelled", ErrApplicationStopped.Error())
+			c.enqueueReleaseCleanup(update, d.AppID, id)
 			result = ErrApplicationStopped
 			return
 		}
@@ -788,6 +816,11 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 		defer stop()
 		recoveryCtx, stopRecoveryWatch := c.watchDeployment(recoveryCtx, id)
 		defer stopRecoveryWatch()
+		if changed && !freshStarted && hostLock != nil {
+			if _, err := removeReleaseContainers(recoveryCtx, hostLock, r); err != nil {
+				log.emit("Candidate cleanup pending; Shipyard will retry")
+			}
+		}
 		if freshStarted {
 			if err := c.stopFreshDeployment(recoveryCtx, r); err != nil {
 				state = "recovery_failed"
@@ -798,6 +831,9 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 			if ce == nil {
 				defer recoveryClient.Close()
 				recovery := &deploy.Engine{Remote: recoveryClient, Log: log, Dial: recoveryClient.DialContext, PrepareNetworks: c.prepareNetworks, ValidateConfig: c.validateRenderedNetworks, Guard: func(guardCtx context.Context) error { return c.deploymentFence(guardCtx, id) }}
+				if old.ServerID == r.ServerID {
+					recovery.Mutations = hostLock
+				}
 				ce = c.filterDeletedRoutes(recoveryCtx, &old)
 				if ce == nil {
 					ce = recovery.Start(recoveryCtx, &old)
@@ -819,15 +855,13 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 				log.emit("Previous release restored")
 			}
 		}
-		if r.App.Engine == "dockerfile" && changed && !freshStarted {
-			_ = engine.Remove(recoveryCtx, r, false)
-		}
 		if errors.Is(context.Cause(ctx), ErrApplicationStopped) || errors.Is(context.Cause(recoveryCtx), ErrApplicationStopped) {
 			update, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			log.emit("Deployment cancelled by Stop; recovery interrupted")
 			log.Flush()
 			_ = c.Store.Stage(update, id, "cancelled", "cancelled", ErrApplicationStopped.Error())
+			c.enqueueReleaseCleanup(update, d.AppID, id)
 			result = ErrApplicationStopped
 			return
 		}
@@ -836,9 +870,22 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 		result = errors.New(msg)
 		log.Flush()
 		_ = c.Store.Stage(recoveryCtx, id, state, "failed", msg)
+		c.enqueueReleaseCleanup(recoveryCtx, d.AppID, id)
 		_ = c.Store.Enqueue(recoveryCtx, "prune", d.AppID, "prune-failed:"+id, nil)
 		_ = c.Emit(recoveryCtx, "deployment."+state, snapshot.Resource.TeamID, d.AppID, map[string]string{"deploymentId": id, "error": msg})
 	}()
+	artifacts, err := c.verifyReleaseHost(ctx, client, host, r)
+	if err != nil {
+		return err
+	}
+	hostLock, e = remote.LockDeployment(ctx, client, r.AppID)
+	if e != nil {
+		return e
+	}
+	engine.Mutations = hostLock
+	if _, err = deploy.Output(ctx, hostLock, "sh", "-c", safeFileCheck(r.Directory)); err != nil {
+		return err
+	}
 	prepared, preparedErr := c.Store.Release(ctx, id)
 	if preparedErr == nil {
 		r = prepared
@@ -850,18 +897,23 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 		if err != nil {
 			return err
 		}
-		if previous.AppID != d.AppID {
-			return errors.New("rollback release belongs to another application")
+		if previous.AppID != d.AppID || previous.ServerID != r.ServerID {
+			return errors.New("rollback release belongs to another application or server")
 		}
 		r = previous
 		r.ID = id
 		r.DeploymentID = id
-		r.Directory = remote.Root + "/releases/" + id
-		if e = client.Run(ctx, remote.Command("mkdir", "-p", r.Directory), nil, log); e != nil {
+		r.Directory = releaseDirectory(id)
+		if e = hostLock.Run(ctx, remote.Command("mkdir", "-p", r.Directory), nil, log); e != nil {
 			return e
 		}
 		log.emit("Restoring retained images and configuration; application data stays in place")
 	} else {
+		attempt, e := c.beginBuildAttempt(ctx, r, &artifacts)
+		if e != nil {
+			return e
+		}
+		engine.BuildDirectory = buildAttemptDirectory(r.ID, attempt)
 		_ = c.Store.Stage(ctx, id, "building", "source", "")
 		if r.App.Source == "compose" {
 			if err := engine.TransferCompose(ctx, &r, snapshot.ComposeSource); err != nil {
@@ -890,8 +942,11 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 			if c.GitFactory != nil {
 				git = c.GitFactory(gitConfig, secrets)
 			}
-			workspace, err := os.MkdirTemp(c.DataDir, "source-")
+			workspace, err := c.checkoutDirectory(attempt)
 			if err != nil {
+				return err
+			}
+			if err = os.MkdirAll(workspace, 0700); err != nil {
 				return err
 			}
 			defer os.RemoveAll(workspace)
@@ -996,10 +1051,10 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 		}
 		_ = c.Store.Stage(ctx, id, "deploying", "reset-volumes", "")
 		log.emit("Fresh deploy: recreating app-owned volumes. External/shared volumes and bind mounts are preserved.")
-		if e = c.resetFreshDeployment(ctx, client, r, &freshStarted); e != nil {
+		if e = c.resetFreshDeployment(ctx, hostLock, r, &freshStarted); e != nil {
 			return e
 		}
-	} else if RequiresRecreate(r.App) && oldErr == nil {
+	} else if oldErr == nil && recreateDeployment(old, r) {
 		if e = c.recordApplicationVolumes(ctx, client, old); e != nil {
 			return e
 		}
@@ -1039,18 +1094,30 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 	}
 	log.emit("Release passed readiness; activating")
 	log.Flush()
-	if e = c.Store.Activate(ctx, r); e != nil {
-		return e
+	retire := ""
+	if oldErr == nil && old.App.Engine == "dockerfile" && !recreateDeployment(old, r) && !snapshot.Fresh {
+		retire = old.ID
 	}
-	if oldErr == nil && old.App.Engine == "dockerfile" && !RequiresRecreate(r.App) {
-		_ = c.Store.Enqueue(ctx, "drain", old.AppID, "drain:"+old.ID, map[string]string{"releaseId": old.ID})
-		_, _ = c.Store.Pool.Exec(ctx, "UPDATE jobs SET available_at=now()+interval '60 seconds' WHERE dedupe=$1", "drain:"+old.ID)
+	if e = c.Store.ActivateWithRetirement(ctx, r, retire); e != nil {
+		return e
 	}
 	c.completeDeployment(ctx, r, snapshot.Resource.TeamID, id)
 	return nil
 }
 
+func recreateDeployment(old, next model.Release) bool {
+	return RequiresRecreate(next.App) || old.App.Engine != next.App.Engine
+}
+
 func (c *Controller) completeDeployment(ctx context.Context, r model.Release, teamID, deploymentID string) {
+	cleanup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := c.applyComposeCleanup(cleanup, deploymentID)
+	cancel()
+	if err != nil {
+		c.Store.Event(ctx, deploymentID, "Stale Compose settings cleanup is pending; Shipyard will retry")
+		c.Logger.Warn("stale Compose settings cleanup pending", "deployment", deploymentID)
+	}
+	c.enqueueReleaseCleanup(ctx, r.AppID, deploymentID)
 	_ = c.Store.Enqueue(ctx, "prune", r.AppID, "prune:"+r.ID, nil)
 	_ = c.Emit(ctx, "deployment.healthy", teamID, r.AppID, map[string]string{"deploymentId": deploymentID, "commit": r.Commit})
 }
@@ -1063,17 +1130,26 @@ func (c *Controller) drain(ctx context.Context, id string) error {
 	if e == nil && active.ID == id {
 		return nil
 	}
-	client, _, e := c.connect(ctx, r.ServerID)
+	client, host, e := c.connect(ctx, r.ServerID)
 	if e != nil {
 		return e
 	}
 	defer client.Close()
-	engine := deploy.Engine{Remote: client, Log: io.Discard}
+	if _, err := c.verifyReleaseHost(ctx, client, host, r); err != nil {
+		return err
+	}
+	lock, err := remote.LockDeployment(ctx, client, r.AppID)
+	if err != nil {
+		return err
+	}
+	defer lock.Release(ctx)
+	engine := deploy.Engine{Remote: client, Mutations: lock, Log: io.Discard}
 	return engine.Action(ctx, r, "stop")
 }
 func (c *Controller) scheduler(ctx context.Context) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
+	c.scheduleArtifactMaintenance(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -1092,6 +1168,7 @@ func (c *Controller) scheduler(ctx context.Context) {
 				}
 			}
 			if t.Minute()%5 == 0 {
+				c.scheduleArtifactMaintenance(ctx)
 				if _, err := c.Store.Pool.Exec(ctx, `UPDATE jobs j SET state='queued',attempts=0,worker=NULL,lease_until=NULL,available_at=now()
 					WHERE j.kind='prune' AND j.state='failed' AND EXISTS(SELECT 1 FROM settings
 						WHERE starts_with(key,'release-prune:') AND value->>'application'=j.resource_id)`); err != nil {

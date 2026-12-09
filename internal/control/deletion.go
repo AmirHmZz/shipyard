@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"shipyard/internal/db"
-	"shipyard/internal/deploy"
 	"shipyard/internal/model"
-	"shipyard/internal/remote"
 )
 
 type deletionPlan struct {
@@ -194,6 +191,11 @@ func (c *Controller) deleteTree(ctx context.Context, job model.Job) (result erro
 	if _, err = tx.Exec(ctx, "DELETE FROM settings WHERE key=$1 OR EXISTS(SELECT 1 FROM unnest($2::text[]) id WHERE (starts_with(key,'preview-event:'||id||':') OR starts_with(key,'application-volumes:'||id||':')))", "deletion:"+plan.Root, plan.Applications); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(ctx, `DELETE FROM settings WHERE starts_with(key,'release-artifacts:') AND value->>'application'=ANY($1)
+		AND NOT (value ? 'attempts') AND value->>'workspace' IS DISTINCT FROM 'true'
+		AND value->>'legacyBuild' IS DISTINCT FROM 'true' AND value->>'review' IS DISTINCT FROM 'true'`, plan.Applications); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, "DELETE FROM resources WHERE id=ANY($1)", plan.Resources); err != nil {
 		return err
 	}
@@ -275,23 +277,19 @@ func (c *Controller) removeApplication(ctx context.Context, id string, servers m
 	}
 	// Failed/interrupted builds may have transferred private source files without
 	// reaching SaveRelease. Their encrypted queue snapshots identify the host.
-	rows, err = c.Store.Pool.Query(ctx, "SELECT id,snapshot FROM deployments WHERE app_id=$1", id)
+	rows, err = c.Store.Pool.Query(ctx, "SELECT id FROM deployments WHERE app_id=$1", id)
 	if err != nil {
 		return err
 	}
-	type orphan struct {
-		id       string
-		snapshot []byte
-	}
-	orphans := []orphan{}
+	var orphans []string
 	for rows.Next() {
-		var d orphan
-		if err = rows.Scan(&d.id, &d.snapshot); err != nil {
+		var deployment string
+		if err = rows.Scan(&deployment); err != nil {
 			rows.Close()
 			return err
 		}
-		if !retained[d.id] {
-			orphans = append(orphans, d)
+		if !retained[deployment] {
+			orphans = append(orphans, deployment)
 		}
 	}
 	err = rows.Err()
@@ -299,16 +297,11 @@ func (c *Controller) removeApplication(ctx context.Context, id string, servers m
 	if err != nil {
 		return err
 	}
-	for _, d := range orphans {
-		plain, err := c.Store.Vault.Open(d.snapshot, "deployment:"+d.id)
+	for _, deployment := range orphans {
+		r, err := c.releaseForCleanup(ctx, deployment, id)
 		if err != nil {
 			return err
 		}
-		var snapshot DeploymentSnapshot
-		if err = json.Unmarshal(plain, &snapshot); err != nil {
-			return err
-		}
-		r := model.Release{ID: d.id, AppID: id, ServerID: snapshot.App.ServerID, App: snapshot.App, Directory: remote.Root + "/releases/" + d.id}
 		if err = c.removeRelease(ctx, r, servers); err != nil {
 			return err
 		}
@@ -329,26 +322,6 @@ func (c *Controller) removeApplication(ctx context.Context, id string, servers m
 }
 
 func (c *Controller) removeRelease(ctx context.Context, r model.Release, servers map[string]bool) error {
-	if _, err := uuid.Parse(r.ID); err != nil || r.Directory != remote.Root+"/releases/"+r.ID {
-		return errors.New("invalid managed release directory")
-	}
 	servers[r.ServerID] = true
-	client, _, err := c.connect(ctx, r.ServerID)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	engine := deploy.Engine{Remote: client, Log: io.Discard}
-	if err = engine.RemoveProject(ctx, r); err != nil {
-		return err
-	}
-	for service := range r.Images {
-		name := "shipyard/" + r.AppID
-		if r.App.Engine == "compose" {
-			name += "-" + service
-		}
-		_, _ = deploy.Output(ctx, client, "docker", "image", "rm", name+":"+r.ID)
-	}
-	_, err = deploy.Output(ctx, client, "rm", "-rf", r.Directory)
-	return err
+	return c.cleanupReleaseArtifacts(ctx, r, deleteApplicationRelease)
 }

@@ -3,6 +3,7 @@ import type * as React from "react";
 import type { Resource } from "@/lib/api/types";
 
 import { FormField } from "@/components/FormField";
+import { IngressAddressField } from "@/components/IngressAddressField";
 import { PreviewRoutingFields } from "@/components/preview-routing-fields";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ export function ApplicationPreviews({ app }: ApplicationPreviewsProps) {
   }
 
   const { state, derived, handlers } = useApplicationPreviewsForm(app);
-  const { enabled, domain, zone } = state;
+  const { enabled, domain, zone, ingressAddressId } = state;
   const {
     domainAccess,
     zones,
@@ -45,6 +46,7 @@ export function ApplicationPreviews({ app }: ApplicationPreviewsProps) {
     setEnabled,
     setDomain,
     setZone,
+    setIngressAddress,
     saveSettings,
     handleApproval,
   } = handlers;
@@ -101,6 +103,14 @@ export function ApplicationPreviews({ app }: ApplicationPreviewsProps) {
                         </SelectContent>
                       </Select>
                     </FormField>
+                    <IngressAddressField
+                      teamId={app.teamId}
+                      serverId={String(app.data.serverId || "")}
+                      value={ingressAddressId}
+                      label="Preview ingress IP"
+                      disabled={!app.canWrite}
+                      onValueChange={setIngressAddress}
+                    />
                     <FormField
                       label={<>Preview wildcard domain</>}
                       labelProps={{ htmlFor: "preview-wildcard" }}

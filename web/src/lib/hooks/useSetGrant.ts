@@ -8,6 +8,6 @@ export function useSetGrant(resourceId: string) {
     path: apiPath`/resources/${resourceId}/grants`,
     body: (values: { teamId: string; granted: boolean }) => values,
     schema: okResponseSchema,
-    invalidate: [grantKeys.resource(resourceId)],
+    invalidate: [grantKeys.resource(resourceId), ["team-ingress"]],
   });
 }

@@ -219,6 +219,14 @@ const Provision = `set -eu
 [ "$(id -u)" = 0 ] || { echo 'Provisioning requires root SSH access'; exit 1; }
 . /etc/os-release
 case "$ID" in debian|ubuntu) ;; *) echo 'Only Debian/Ubuntu are supported'; exit 1;; esac
+if ! command -v ip >/dev/null 2>&1; then
+  apt-get update
+  apt-get install -y iproute2
+fi
+if ! command -v flock >/dev/null 2>&1; then
+  apt-get update
+  apt-get install -y util-linux
+fi
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1; then
   apt-get update
   apt-get install -y ca-certificates curl gnupg

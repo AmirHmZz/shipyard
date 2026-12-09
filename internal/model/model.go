@@ -92,50 +92,56 @@ type Zone struct {
 	Domain         string `json:"domain"`
 }
 type App struct {
-	Workload        string                       `json:"workload,omitempty"`
-	JobService      string                       `json:"jobService,omitempty"`
-	Source          string                       `json:"source,omitempty"`
-	ComposeMode     string                       `json:"composeMode,omitempty"`
-	Engine          string                       `json:"engine"`
-	ServerID        string                       `json:"serverId"`
-	GitID           string                       `json:"gitId"`
-	Repository      string                       `json:"repository"`
-	Branch          string                       `json:"branch"`
-	Context         string                       `json:"context"`
-	File            string                       `json:"file"`
-	Port            int                          `json:"port,omitempty"` // Legacy snapshots only.
-	Worker          bool                         `json:"worker"`
-	AutoDeploy      bool                         `json:"autoDeploy"`
-	Previews        bool                         `json:"previews"`
-	HealthPath      string                       `json:"healthPath,omitempty"` // Legacy snapshots only.
-	ReadinessChecks []HTTPReadinessCheck         `json:"readinessChecks"`
-	ReadinessMode   string                       `json:"readinessMode,omitempty"`
-	PreviewRouting  *PreviewRouting              `json:"previewRouting,omitempty"`
-	HealthTimeout   int                          `json:"healthTimeout"`
-	Profiles        []string                     `json:"profiles"`
-	BuildArgs       map[string]string            `json:"buildArgs"`
-	Registry        string                       `json:"registry,omitempty"` // Legacy encrypted snapshots only.
-	RegistryUser    string                       `json:"registryUser,omitempty"`
-	PreviewOf       string                       `json:"previewOf,omitempty"`
-	PR              int                          `json:"pr,omitempty"`
-	ApprovedSHA     string                       `json:"approvedSha,omitempty"`
-	PreviewSHA      string                       `json:"previewSha,omitempty"`
-	PreviewClosed   bool                         `json:"previewClosed,omitempty"`
-	PreviewDomain   string                       `json:"previewDomain,omitempty"`
-	PreviewZoneID   string                       `json:"previewZoneId,omitempty"`
-	Networking      map[string]ServiceNetworking `json:"networking,omitempty"`
-	PublishedPorts  map[string][]PublishedPort   `json:"publishedPorts,omitempty"`
-	ResourceLimits  map[string]ServiceLimits     `json:"resourceLimits,omitempty"`
+	Workload                string                       `json:"workload,omitempty"`
+	JobService              string                       `json:"jobService,omitempty"`
+	Source                  string                       `json:"source,omitempty"`
+	ComposeMode             string                       `json:"composeMode,omitempty"`
+	Engine                  string                       `json:"engine"`
+	ServerID                string                       `json:"serverId"`
+	GitID                   string                       `json:"gitId"`
+	Repository              string                       `json:"repository"`
+	Branch                  string                       `json:"branch"`
+	Context                 string                       `json:"context"`
+	File                    string                       `json:"file"`
+	Port                    int                          `json:"port,omitempty"` // Legacy snapshots only.
+	Worker                  bool                         `json:"worker"`
+	AutoDeploy              bool                         `json:"autoDeploy"`
+	Previews                bool                         `json:"previews"`
+	HealthPath              string                       `json:"healthPath,omitempty"` // Legacy snapshots only.
+	ReadinessChecks         []HTTPReadinessCheck         `json:"readinessChecks"`
+	ReadinessMode           string                       `json:"readinessMode,omitempty"`
+	PreviewRouting          *PreviewRouting              `json:"previewRouting,omitempty"`
+	HealthTimeout           int                          `json:"healthTimeout"`
+	Profiles                []string                     `json:"profiles"`
+	BuildArgs               map[string]string            `json:"buildArgs"`
+	Registry                string                       `json:"registry,omitempty"` // Legacy encrypted snapshots only.
+	RegistryUser            string                       `json:"registryUser,omitempty"`
+	PreviewOf               string                       `json:"previewOf,omitempty"`
+	PR                      int                          `json:"pr,omitempty"`
+	ApprovedSHA             string                       `json:"approvedSha,omitempty"`
+	PreviewSHA              string                       `json:"previewSha,omitempty"`
+	PreviewClosed           bool                         `json:"previewClosed,omitempty"`
+	PreviewDomain           string                       `json:"previewDomain,omitempty"`
+	PreviewZoneID           string                       `json:"previewZoneId,omitempty"`
+	PreviewIngressAddressID string                       `json:"previewIngressAddressId,omitempty"`
+	Networking              map[string]ServiceNetworking `json:"networking,omitempty"`
+	PublishedPorts          map[string][]PublishedPort   `json:"publishedPorts,omitempty"`
+	ResourceLimits          map[string]ServiceLimits     `json:"resourceLimits,omitempty"`
 }
 type Route struct {
-	Protocol   string      `json:"protocol"`
-	Domain     string      `json:"domain"`
-	Service    string      `json:"service"`
-	TargetPort int         `json:"targetPort"`
-	ListenPort int         `json:"listenPort"`
-	TLS        string      `json:"tls"`
-	ZoneID     string      `json:"zoneId"`
-	RateLimits []RateLimit `json:"rateLimits,omitempty"`
+	IngressAddressID string      `json:"ingressAddressId,omitempty"`
+	Protocol         string      `json:"protocol"`
+	Domain           string      `json:"domain"`
+	Service          string      `json:"service"`
+	TargetPort       int         `json:"targetPort"`
+	ListenPort       int         `json:"listenPort"`
+	TLS              string      `json:"tls"`
+	ZoneID           string      `json:"zoneId"`
+	RateLimits       []RateLimit `json:"rateLimits,omitempty"`
+}
+
+type IngressAddress struct {
+	Address string `json:"address"`
 }
 type Webhook struct {
 	URL      string   `json:"url"`

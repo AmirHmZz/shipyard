@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"shipyard/internal/deploy"
 	"shipyard/internal/model"
 	"shipyard/internal/remote"
@@ -473,6 +474,26 @@ func (c *Controller) prepareNetworks(ctx context.Context, r *model.Release, cont
 		return err
 	}
 	r.TeamID = current.TeamID
+	// A Compose replacement may drop ports for a service removed from the
+	// candidate. The saved settings remain untouched until activation.
+	var stale []byte
+	err = c.Store.Pool.QueryRow(ctx, "SELECT value FROM settings WHERE key=$1 AND value->>'pending'='true'", "compose-cleanup:"+r.ID).Scan(&stale)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		var plan composeCleanup
+		if err = json.Unmarshal(stale, &plan); err != nil {
+			return err
+		}
+		if !plan.Applied && plan.Application == r.AppID && plan.Version == current.Version {
+			for _, service := range plan.Ports {
+				if _, exists := r.App.PublishedPorts[service]; !exists {
+					delete(app.PublishedPorts, service)
+				}
+			}
+		}
+	}
 	approved, _ := json.Marshal(app.PublishedPorts)
 	requested, _ := json.Marshal(r.App.PublishedPorts)
 	if len(app.PublishedPorts)+len(r.App.PublishedPorts) > 0 && string(approved) != string(requested) {

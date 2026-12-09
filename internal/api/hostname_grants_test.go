@@ -35,6 +35,7 @@ func TestHostnameGrantsUseTheApplicationTeam(t *testing.T) {
 	}
 	team := save("team", "", "", nil)
 	other := save("team", "", "", nil)
+	exec("UPDATE resources SET team_id=id WHERE id IN ($1,$2)", team.ID, other.ID)
 	project := save("project", team.ID, team.ID, nil)
 	env := save("environment", project.ID, team.ID, nil)
 	host := save("server", "", "", model.Server{})
@@ -148,4 +149,30 @@ func TestHostnameGrantsUseTheApplicationTeam(t *testing.T) {
 	if response := request("PUT", teamGrantPath, admin, db.ZoneGrant{Mode: "none"}, 409); !strings.Contains(response, "preview.example.com") {
 		t.Fatalf("missing blocking preview: %s", response)
 	}
+
+	address, err := a.Store.RegisterIngressAddress(ctx, host.ID, "192.0.2.10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Store.Pool.Exec(ctx, "INSERT INTO settings(key,value) VALUES($1,'{\"mode\":\"active\"}')", db.IngressKey(host.ID)); err != nil {
+		t.Fatal(err)
+	}
+	request("GET", "/servers/"+host.ID+"/ingress-addresses", member, nil, 403)
+	ingressGrants := "/resources/" + address.ID + "/grants"
+	grant := map[string]any{"teamId": team.ID, "granted": true}
+	request("POST", ingressGrants, member, grant, 403)
+	data, _ := json.Marshal(model.Route{Protocol: "https", TLS: "terminate", Domain: "new.preview.example.com", ZoneID: zone.ID, TargetPort: 8080, IngressAddressID: address.ID})
+	input := model.ResourceInput{Kind: "route", ParentID: app.ID, Data: data}
+	request("POST", "/resources", member, input, 409)
+	request("POST", ingressGrants, admin, grant, 200)
+	options := request("GET", "/teams/"+team.ID+"/ingress-addresses", member, nil, 200)
+	if !strings.Contains(options, address.ID) {
+		t.Fatalf("granted ingress IP missing: %s", options)
+	}
+	if options = request("GET", "/teams/"+other.ID+"/ingress-addresses", member, nil, 200); strings.TrimSpace(options) != "[]" {
+		t.Fatalf("other team received ingress options: %s", options)
+	}
+	request("POST", "/resources", member, input, 200)
+	grant["granted"] = false
+	request("POST", ingressGrants, admin, grant, 409)
 }

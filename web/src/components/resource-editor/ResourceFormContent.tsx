@@ -79,6 +79,7 @@ export function ResourceFormContent(props: ResourceFormContentProps) {
     testProvider,
     close,
   } = handlers;
+  const routeApp = resources.find((resource) => resource.id === parent);
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -162,7 +163,14 @@ export function ResourceFormContent(props: ResourceFormContentProps) {
                 selectableZones={selectableZones}
               />
             )}
-            {kind === "route" && <RouteFields services={services} />}
+            {kind === "route" && (
+              <RouteFields
+                services={services}
+                teamId={routeApp?.teamId ?? ""}
+                serverId={String(routeApp?.data.serverId ?? "")}
+                originalIngress={String(existing?.data.ingressAddressId ?? "")}
+              />
+            )}
             {kind === "webhook" &&
               data.provider !== "telegram" &&
               data.provider !== "bale" && (

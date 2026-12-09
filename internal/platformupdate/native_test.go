@@ -81,9 +81,6 @@ func TestLinuxNativeVersionChanges(t *testing.T) {
 	}
 	access, _ := json.Marshal(map[string]any{"version": 1, "domain": "panel.example.com", "routeId": routeID, "activeDomain": "panel.example.com", "activeRouteId": routeID})
 	store.Pool.Exec(ctx, "INSERT INTO settings(key,value) VALUES('dashboard-access',$1)", access)
-	if _, e = store.Pool.Exec(ctx, `INSERT INTO settings(key,value) VALUES('haproxy:shipyard-local','{"version":1,"bindings":{"web":["127.0.0.2"]}}')`); e != nil {
-		t.Fatal(e)
-	}
 	local := remote.NewDocker("/var/run/docker.sock", "shipyard-host-executor")
 	daemon, e := local.Identity(ctx)
 	if e != nil {

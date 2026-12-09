@@ -157,9 +157,9 @@ export function ServerCard({ server }: ServerCardProps) {
               </IconButton>
               {server.canWrite && (
                 <IconButton
-                  label="HAProxy settings"
+                  label="Ingress IPs"
                   data-server-id={server.id}
-                  data-action="haproxy"
+                  data-action="ingress"
                 >
                   <ShieldCheck />
                 </IconButton>

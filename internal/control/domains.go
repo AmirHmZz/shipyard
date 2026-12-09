@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -135,6 +136,9 @@ func (c *Controller) domain(ctx context.Context, id, mode string) (result error)
 		if e != nil {
 			return e
 		}
+		if e = c.applyRouteIngress(ctx, spec.ServerID, rr, route.IngressAddressID); e != nil {
+			return e
+		}
 		return c.syncProxy(ctx, spec.ServerID, nil)
 	}
 	app, e := c.Store.Resource(ctx, rr.ParentID)
@@ -189,11 +193,34 @@ func (c *Controller) domain(ctx context.Context, id, mode string) (result error)
 	}
 	matches := providers.Matching(records, name)
 	expected := map[string]string{}
-	if host.IPv4 != "" {
-		expected["A"] = host.IPv4
+	ingress, e := c.Store.IngressState(ctx, server.ID)
+	if e != nil {
+		return e
 	}
-	if host.IPv6 != "" {
-		expected["AAAA"] = host.IPv6
+	if ingress.Mode == "pending" {
+		return errors.New("deployment server is waiting for ingress migration")
+	}
+	if ingress.Mode == "active" {
+		resource, err := c.Store.Resource(ctx, route.IngressAddressID)
+		if err != nil || resource.Kind != "ingress-address" || resource.ParentID != server.ID {
+			return errors.New("the route requires an ingress IP on its deployment server")
+		}
+		spec, err := model.Decode[model.IngressAddress](resource)
+		if err != nil {
+			return err
+		}
+		kind := "AAAA"
+		if net.ParseIP(spec.Address).To4() != nil {
+			kind = "A"
+		}
+		expected[kind] = spec.Address
+	} else {
+		if host.IPv4 != "" {
+			expected["A"] = host.IPv4
+		}
+		if host.IPv6 != "" {
+			expected["AAAA"] = host.IPv6
+		}
 	}
 	if len(expected) == 0 {
 		return errors.New("configure the deployment server's public IPv4 or IPv6 address")
@@ -209,63 +236,104 @@ func (c *Controller) domain(ctx context.Context, id, mode string) (result error)
 	}
 	for rows.Next() {
 		var raw []byte
-		if rows.Scan(&raw) == nil {
-			var shared []ownedRecord
-			_ = json.Unmarshal(raw, &shared)
-			for _, r := range shared {
-				tracked[r.ID] = r
-			}
+		if e = rows.Scan(&raw); e != nil {
+			rows.Close()
+			return e
+		}
+		var shared []ownedRecord
+		if e = json.Unmarshal(raw, &shared); e != nil {
+			rows.Close()
+			return e
+		}
+		for _, r := range shared {
+			tracked[r.ID] = r
 		}
 	}
 	rows.Close()
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	var replace, removeOwned []model.DNSRecord
+	keep := map[string]ownedRecord{}
+	update := map[string]model.DNSRecord{}
 	for _, record := range matches {
 		if record.Type != "A" && record.Type != "AAAA" && record.Type != "CNAME" {
 			continue
 		}
 		previous, known := tracked[record.ID]
 		wanted := expected[record.Type]
-		if known && wanted == record.Content && !record.Proxied {
-			_ = previous
-			continue
+		matchingAddress := net.ParseIP(wanted) != nil && net.ParseIP(wanted).Equal(net.ParseIP(record.Content))
+		if matchingAddress && !record.Proxied && (known || mode == "adopt") {
+			if kept := keep[record.Type]; kept.ID == "" || ingress.Mode != "active" {
+				keep[record.Type] = ownedRecord{record.ID, record.Type, record.Name, record.Content, previous.Owned}
+				continue
+			}
 		}
-		if mode == "adopt" && wanted == record.Content && !record.Proxied {
-			tracked[record.ID] = ownedRecord{record.ID, record.Type, record.Name, record.Content, false}
+		if ingress.Mode == "active" && known && previous.Owned && previous.Content == record.Content && record.Type == previous.Type && !record.Proxied {
+			if wanted != "" && keep[record.Type].ID == "" && update[record.Type].ID == "" {
+				update[record.Type] = record
+			} else {
+				removeOwned = append(removeOwned, record)
+			}
 			continue
 		}
 		if mode != "replace" {
 			_, _ = c.Store.Pool.Exec(ctx, "UPDATE domain_state SET dns_state='conflict' WHERE route_id=$1", id)
 			return errors.New("DNS record conflict: explicitly adopt matching records or replace conflicting address/CNAME records")
 		}
+		replace = append(replace, record)
+		delete(tracked, record.ID)
+	}
+	for kind, record := range update {
+		if keep[kind].ID != "" {
+			removeOwned = append(removeOwned, record)
+			delete(update, kind)
+		}
+	}
+	if ingress.Mode == "active" {
+		phase = "routing"
+		if e = c.applyRouteIngress(ctx, spec.ServerID, rr, route.IngressAddressID); e != nil {
+			return e
+		}
+		phase = "dns"
+	}
+	for _, record := range replace {
 		if e = provider.Delete(ctx, zone.ProviderZoneID, record.ID); e != nil {
 			return e
 		}
-		delete(tracked, record.ID)
 	}
 	owned = nil
 	for kind, content := range expected {
-		found := false
-		for _, record := range matches {
-			if record.Type == kind && record.Content == content {
-				if previous, ok := tracked[record.ID]; ok {
-					owned = append(owned, previous)
-					found = true
-					break
-				}
+		if current := keep[kind]; current.ID != "" {
+			owned = append(owned, current)
+		} else {
+			request := update[kind]
+			if request.ID == "" {
+				request = model.DNSRecord{Type: kind, Name: name, TTL: 120}
 			}
-		}
-		if !found {
-			record, e := provider.Put(ctx, zone.ProviderZoneID, model.DNSRecord{Type: kind, Name: name, Content: content, TTL: 120})
+			request.Content = content
+			record, e := provider.Put(ctx, zone.ProviderZoneID, request)
 			if e != nil {
 				return e
 			}
 			owned = append(owned, ownedRecord{record.ID, kind, name, content, true})
 		}
-		raw, _ := json.Marshal(owned)
+		pending := append([]ownedRecord{}, owned...)
+		for _, record := range removeOwned {
+			pending = append(pending, tracked[record.ID])
+		}
+		raw, _ := json.Marshal(pending)
 		if _, e = c.Store.Pool.Exec(ctx, "UPDATE domain_state SET records=$2 WHERE route_id=$1", id, raw); e != nil {
 			return e
 		}
 	}
-	_, e = c.Store.Pool.Exec(ctx, "UPDATE domain_state SET dns_state='ready',last_error='',updated_at=now() WHERE route_id=$1", id)
+	for _, record := range removeOwned {
+		if e = provider.Delete(ctx, zone.ProviderZoneID, record.ID); e != nil {
+			return e
+		}
+	}
+	raw, _ := json.Marshal(owned)
+	_, e = c.Store.Pool.Exec(ctx, "UPDATE domain_state SET records=$2,dns_state='ready',last_error='',updated_at=now() WHERE route_id=$1", id, raw)
 	if e != nil {
 		return e
 	}
@@ -275,13 +343,19 @@ func (c *Controller) domain(ctx context.Context, id, mode string) (result error)
 	}
 	ips, lookupErr := net.DefaultResolver.LookupHost(ctx, probe)
 	propagation := "pending"
-	if lookupErr == nil {
+	if lookupErr == nil && len(ips) > 0 {
+		var matched int
 		for _, ip := range ips {
 			for _, wanted := range expected {
 				if net.ParseIP(ip).Equal(net.ParseIP(wanted)) {
 					propagation = "ready"
+					matched++
+					break
 				}
 			}
+		}
+		if ingress.Mode == "active" && matched != len(ips) {
+			propagation = "pending"
 		}
 	}
 	_, _ = c.Store.Pool.Exec(ctx, "UPDATE domain_state SET propagation_state=$2 WHERE route_id=$1", id, propagation)
@@ -483,6 +557,120 @@ func (c *Controller) syncProxy(ctx context.Context, server string, candidate *mo
 }
 
 func (c *Controller) syncProxyLocked(ctx context.Context, server string, candidate *model.Release, overrides proxy.Bindings) error {
+	state, err := c.Store.IngressState(ctx, server)
+	if err != nil {
+		return err
+	}
+	if state.Mode == "pending" {
+		return errors.New("deployment server is waiting for ingress migration")
+	}
+	return c.syncProxyGeneration(ctx, server, candidate, overrides, state.Mode == "active", nil, nil)
+}
+
+type ingressRouteChange struct {
+	RouteID   string
+	AddressID string
+}
+
+func (c *Controller) applyRouteIngress(ctx context.Context, server string, route model.Resource, addressID string) error {
+	state, err := c.Store.IngressState(ctx, server)
+	if err != nil || state.Mode == "" {
+		return err
+	}
+	if state.Mode != "active" || addressID == "" {
+		return errors.New("deployment server or route ingress is not ready")
+	}
+	unlock, err := c.lock(ctx, "proxy:"+server)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var version int
+	var applied string
+	err = c.Store.Pool.QueryRow(ctx, `SELECT r.version,COALESCE(d.ingress_address_id,'') FROM resources r
+		JOIN domain_state d ON d.route_id=r.id WHERE r.id=$1`, route.ID).Scan(&version, &applied)
+	if err != nil {
+		return err
+	}
+	if version != route.Version {
+		return errors.New("route changed while syncing ingress; retry with the current version")
+	}
+	if applied == addressID {
+		return nil
+	}
+	if err = c.mutableResource(ctx, server); err != nil {
+		return err
+	}
+	return c.syncProxyGeneration(ctx, server, nil, nil, true, &ingressRouteChange{route.ID, addressID}, func() error {
+		rows, err := c.Store.Pool.Exec(ctx, `UPDATE domain_state d SET ingress_address_id=$2
+			FROM (SELECT id FROM resources WHERE id=$1 AND version=$3 FOR UPDATE) r
+			WHERE d.route_id=r.id`, route.ID, addressID, route.Version)
+		if err == nil && rows.RowsAffected() != 1 {
+			return errors.New("route changed while applying ingress")
+		}
+		return err
+	})
+}
+
+func (c *Controller) syncProxyGeneration(ctx context.Context, server string, candidate *model.Release, overrides proxy.Bindings, perAddress bool, change *ingressRouteChange, verify func() error) error {
+	client, hostResource, e := c.connect(ctx, server)
+	if e != nil {
+		return e
+	}
+	defer client.Close()
+	host, e := model.Decode[model.Server](hostResource)
+	if e != nil {
+		return e
+	}
+	options := proxy.Options{IPv6: host.IPv6 != "", Bindings: overrides}
+	addressByID := map[string]string{}
+	dashboardAddress := ""
+	if perAddress {
+		options.Bindings = nil
+		options.WebAddresses = []string{}
+		interfaces, err := DiscoverIngress(ctx, client)
+		if err != nil {
+			return err
+		}
+		present := map[string]bool{}
+		for _, item := range interfaces {
+			present[item.Address] = true
+		}
+		registered, err := c.Store.Children(ctx, server, "ingress-address")
+		if err != nil {
+			return err
+		}
+		for _, item := range registered {
+			info, err := model.Decode[model.IngressAddress](item)
+			if err != nil {
+				return err
+			}
+			if present[info.Address] {
+				options.WebAddresses = append(options.WebAddresses, info.Address)
+				addressByID[item.ID] = info.Address
+			}
+		}
+		state, err := c.Store.IngressState(ctx, server)
+		if err != nil {
+			return err
+		}
+		if state.Mode == "pending" && addressByID[state.PrimaryID] == "" {
+			return errors.New("the primary public IPv4 is unavailable on the host")
+		}
+		if c.Local != nil && server == LocalServerID {
+			dashboardAddress = proxy.DashboardAddress(host)
+			if !present[dashboardAddress] {
+				return fmt.Errorf("dashboard public IP %s is not assigned to the host", dashboardAddress)
+			}
+			if !slices.Contains(options.WebAddresses, dashboardAddress) {
+				options.WebAddresses = append(options.WebAddresses, dashboardAddress)
+			}
+		}
+		slices.Sort(options.WebAddresses)
+		if change != nil && addressByID[change.AddressID] == "" {
+			return errors.New("the selected ingress IP is unavailable on the host")
+		}
+	}
 	rows, e := c.Store.Pool.Query(ctx, `SELECT r.id, COALESCE(c.desired_state,'running')='running', COALESCE(a.status,''),
   COALESCE(a.runtime @> '{"verified":true}'::jsonb, false)
 FROM resources r LEFT JOIN app_runtime a ON a.app_id=r.id LEFT JOIN application_control c ON c.app_id=r.id
@@ -510,6 +698,7 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 	bindings := []proxy.Binding{}
 	certs := map[string][]byte{}
 	routingStates := map[string]string{}
+	changeRendered := false
 	for _, app := range apps {
 		var release model.Release
 		missingTargets := "unavailable"
@@ -578,6 +767,29 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 				}
 			}
 			b := proxy.Binding{ID: strings.ReplaceAll(rr.ID, "-", ""), FrontendID: rr.ID, Route: route, Targets: targets}
+			if perAddress {
+				var applied string
+				err := c.Store.Pool.QueryRow(ctx, "SELECT COALESCE(ingress_address_id,'') FROM domain_state WHERE route_id=$1", rr.ID).Scan(&applied)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if change != nil && rr.ID == change.RouteID {
+					applied = change.AddressID
+					changeRendered = true
+				}
+				b.Address = addressByID[applied]
+				if b.Address == "" {
+					b.Unavailable = true
+					routingStates[rr.ID] = "ingress_unavailable"
+					if applied == "" {
+						routingStates[rr.ID] = "ingress_pending"
+					}
+					if route.Protocol != "tcp" {
+						bindings = append(bindings, b)
+					}
+					continue
+				}
+			}
 			state := "ready"
 			if len(targets) == 0 {
 				state = missingTargets
@@ -609,19 +821,21 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 			routingStates[rr.ID] = state
 		}
 	}
-	hostResource, e := c.Store.Resource(ctx, server)
-	if e != nil {
-		return e
-	}
-	host, e := model.Decode[model.Server](hostResource)
-	if e != nil {
-		return e
+	firstDashboardBinding := len(bindings)
+	if change != nil && !changeRendered {
+		return errors.New("the route is no longer available on this server")
 	}
 	bindings, bootstrap, e := c.dashboardProxy(ctx, server, bindings, certs)
 	if e != nil {
 		return e
 	}
 	if c.Local != nil && server == LocalServerID {
+		if bootstrap != nil {
+			bootstrap.Address = dashboardAddress
+		}
+		for i := firstDashboardBinding; i < len(bindings); i++ {
+			bindings[i].Address = dashboardAddress
+		}
 		if e = c.dashboardHealth(ctx); e != nil {
 			return e
 		}
@@ -637,24 +851,22 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 			}
 		}
 	}
-	config, e := proxy.Render(bindings, proxy.Options{IPv6: host.IPv6 != "", Bindings: overrides, Challenge: bootstrap})
+	options.Challenge = bootstrap
+	config, e := proxy.Render(bindings, options)
 	if e != nil {
 		return e
 	}
-	maps, e := proxy.RoutingMaps(bindings)
+	maps, e := proxy.RoutingAssets(bindings, options)
 	if e != nil {
 		return e
 	}
-	client, _, e := c.connect(ctx, server)
-	if e != nil {
-		return e
-	}
-	defer client.Close()
-	if e = proxy.Apply(ctx, client, config, certs, io.Discard, maps); e != nil {
+	if e = proxy.ApplyVerified(ctx, client, config, certs, io.Discard, maps, verify); e != nil {
 		return e
 	}
 	for id, state := range routingStates {
-		_, _ = c.Store.Pool.Exec(ctx, "UPDATE domain_state SET routing_state=$2,last_error=CASE WHEN $2='ready' THEN '' ELSE last_error END WHERE route_id=$1", id, state)
+		_, _ = c.Store.Pool.Exec(ctx, `UPDATE domain_state SET routing_state=$2,last_error=CASE
+			WHEN $2='ingress_unavailable' THEN 'The selected ingress IP is unavailable on the host'
+			WHEN $2='ready' THEN '' ELSE last_error END WHERE route_id=$1`, id, state)
 	}
 	return nil
 }

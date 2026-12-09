@@ -51,8 +51,8 @@ export function useServersPage() {
       case "grants":
         navigate("/configure/access/" + server.id + "?return=/servers");
         break;
-      case "haproxy":
-        navigate("/configure/haproxy/" + server.id + "?return=/servers");
+      case "ingress":
+        navigate("/configure/ingress/" + server.id + "?return=/servers");
         break;
       case "delete":
         navigate("/servers/" + server.id + "/delete");

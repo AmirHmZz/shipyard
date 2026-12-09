@@ -232,6 +232,19 @@ func (c *Controller) applyDashboardRoute(ctx context.Context, s DashboardSetting
 		return e
 	}
 	server, _ := model.Decode[model.Server](host)
+	ingress, e := c.Store.IngressState(ctx, LocalServerID)
+	if e != nil {
+		return e
+	}
+	if ingress.Mode == "active" {
+		address := proxy.DashboardAddress(server)
+		server.IPv4, server.IPv6 = "", ""
+		if net.ParseIP(address).To4() != nil {
+			server.IPv4 = address
+		} else {
+			server.IPv6 = address
+		}
+	}
 	prop := "ready"
 	var dnsError error
 	if c.DashboardDNSCheck != nil {
@@ -330,9 +343,33 @@ func (c *Controller) verifyDashboardHTTPS(ctx context.Context, domain string) er
 	if e != nil {
 		return e
 	}
+	addresses := []string{}
+	ingress, e := c.Store.IngressState(ctx, LocalServerID)
+	if e != nil {
+		return e
+	}
+	if ingress.Mode == "active" {
+		host, e := c.Store.Resource(ctx, LocalServerID)
+		if e != nil {
+			return e
+		}
+		server, e := model.Decode[model.Server](host)
+		if e != nil {
+			return e
+		}
+		address := proxy.DashboardAddress(server)
+		if address == "" {
+			return errors.New("configure the dashboard's public ingress IP")
+		}
+		addresses = append(addresses, address)
+	}
+	return c.verifyDashboardHTTPSAt(ctx, domain, proxy.HTTPSProbeAddresses(settings.Bindings, addresses...))
+}
+
+func (c *Controller) verifyDashboardHTTPSAt(ctx context.Context, domain string, addresses []string) error {
 	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var last error
-		for _, address := range proxy.HTTPSProbeAddresses(settings.Bindings) {
+		for _, address := range addresses {
 			conn, e := c.Local.DialContext(ctx, "tcp", address)
 			if e == nil {
 				return conn, nil

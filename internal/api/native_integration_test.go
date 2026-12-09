@@ -41,6 +41,12 @@ func (d *nativeDNS) Records(context.Context, string) ([]model.DNSRecord, error) 
 func (d *nativeDNS) Put(_ context.Context, _ string, r model.DNSRecord) (model.DNSRecord, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	for i, record := range d.records {
+		if r.ID != "" && record.ID == r.ID {
+			d.records[i] = r
+			return r, nil
+		}
+	}
 	r.ID = uuid.NewString()
 	d.records = append(d.records, r)
 	return r, nil
@@ -104,7 +110,7 @@ func TestLinuxNativeHostBootstrapDeployAndRecovery(t *testing.T) {
 	}
 	secureTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		_, port, _ := net.SplitHostPort(address)
-		return c.Local.DialContext(ctx, "tcp", "127.0.0.1:"+port)
+		return c.Local.DialContext(ctx, "tcp", net.JoinHostPort(c.InitialIPv4, port))
 	}}
 	defer secureTransport.CloseIdleConnections()
 	secureClient := &http.Client{Transport: secureTransport, Timeout: 10 * time.Second}
@@ -238,11 +244,18 @@ func TestLinuxNativeHostBootstrapDeployAndRecovery(t *testing.T) {
 	})
 	a.Store.Pool.Exec(ctx, "INSERT INTO resource_grants(resource_id,team_id) VALUES($1,$2)", network.ID, team.ID)
 	source := func(version string) string {
-		return "services:\n  web:\n    image: busybox:1.37.0\n    command: [sh, -c, 'mkdir -p /www; echo " + version + " > /www/index.html; echo native-started; exec httpd -f -p 8080 -h /www']\n    volumes: [state:/state]\n    ports: ['9876:8080']\nvolumes:\n  state: {}\n"
+		return "services:\n  web:\n    image: busybox:1.37.0\n    pull_policy: never\n    command: [sh, -c, 'mkdir -p /www; echo " + version + " > /www/index.html; echo native-started; exec httpd -f -p 8080 -h /www']\n    volumes: [state:/state]\n    ports: ['9876:8080']\nvolumes:\n  state: {}\n"
 	}
 	appSpec := model.App{Source: "compose", Engine: "compose", ServerID: local.ID, Context: ".", File: "compose.yaml", HealthTimeout: 30, Networking: map[string]model.ServiceNetworking{"web": {Hostname: "native-web", Connections: []model.NetworkAttachment{{NetworkID: network.ID, IPv4: "172.27.0.10"}}}}}
 	app := save("application", environment.ID, team.ID, appSpec, map[string]string{"compose": source("first")})
-	route := save("route", app.ID, team.ID, model.Route{Protocol: "https", TLS: "terminate", Domain: "app.example.com", ZoneID: zone.ID, Service: "web", TargetPort: 8080}, nil)
+	address, err := c.RegisterIngressAddress(ctx, local.ID, c.InitialIPv4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Store.ChangeIngressGrant(ctx, address.ID, team.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	route := save("route", app.ID, team.ID, model.Route{Protocol: "https", TLS: "terminate", Domain: "app.example.com", ZoneID: zone.ID, Service: "web", TargetPort: 8080, IngressAddressID: address.ID}, nil)
 	if status, b := request(secureClient, "https://shipyard.example.com", "POST", "/routes/"+route.ID+"/sync", `{}`); status != 202 {
 		t.Fatalf("app domain %d %s", status, b)
 	}
@@ -378,6 +391,55 @@ func TestLinuxNativeHostBootstrapDeployAndRecovery(t *testing.T) {
 		t.Fatalf("remove rate limit: %d %s", status, body)
 	}
 	wait("domain sync removes rate limit", func() bool { return appStatus() == 200 && appStatus() == 200 })
+	secondAddress, err := c.RegisterIngressAddress(ctx, local.ID, "192.0.2.11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Store.ChangeIngressGrant(ctx, secondAddress.ID, team.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	current, err := a.Store.Resource(ctx, route.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeSpec.IngressAddressID = secondAddress.ID
+	if status, body := saveRouteLimits(current.Version, nil); status != 200 {
+		t.Fatalf("reassign ingress IP: %d %s", status, body)
+	}
+	wait("DNS updates the single managed address", func() bool {
+		records, _ := dns.Records(ctx, "")
+		matching := providers.Matching(records, routeSpec.Domain)
+		return len(matching) == 1 && matching[0].Type == "A" && matching[0].Content == "192.0.2.11"
+	})
+	secondTransport := secureTransport.Clone()
+	secondTransport.DialContext = func(ctx context.Context, _, raw string) (net.Conn, error) {
+		_, port, _ := net.SplitHostPort(raw)
+		return c.Local.DialContext(ctx, "tcp", net.JoinHostPort("192.0.2.11", port))
+	}
+	defer secondTransport.CloseIdleConnections()
+	reassigned := &http.Client{Transport: secondTransport, Timeout: 5 * time.Second}
+	response, err := reassigned.Get("https://app.example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != 200 {
+		t.Fatalf("reassigned app returned %d", response.StatusCode)
+	}
+	secureTransport.CloseIdleConnections()
+	if response, err = secureClient.Get("https://app.example.com/"); err == nil {
+		response.Body.Close()
+		t.Fatal("former IP accepted the reassigned hostname")
+	}
+	current, err = a.Store.Resource(ctx, route.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeSpec.IngressAddressID = address.ID
+	if status, body := saveRouteLimits(current.Version, nil); status != 200 {
+		t.Fatalf("restore ingress IP: %d %s", status, body)
+	}
+	wait("app routing restored to the first address", func() bool { return appStatus() == 200 })
 	if active, err := a.Store.Active(ctx, app.ID); err != nil || active.ID != first.ID {
 		t.Fatalf("rate limits changed the active release: %s (%v)", active.ID, err)
 	}

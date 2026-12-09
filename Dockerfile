@@ -21,7 +21,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X shipyard/internal/buildinfo.Version=${VERSION} -X shipyard/internal/buildinfo.Commit=${VCS_REF} -X shipyard/internal/buildinfo.BuiltAt=${BUILD_DATE}" -o /shipyard-executor ./cmd/shipyard-executor
 
 FROM docker:29-cli AS host-executor
-RUN apk add --no-cache postgresql18-client
+RUN apk add --no-cache postgresql18-client iproute2 cmd:flock coreutils findutils
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown

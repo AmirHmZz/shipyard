@@ -342,13 +342,17 @@ func checkRouteConflict(ctx context.Context, tx pgx.Tx, id, server string, candi
 		if err = rows.Scan(&existing, &otherServer); err != nil {
 			return err
 		}
-		if candidate.Protocol == "tcp" && existing.Protocol == "tcp" && server == otherServer && candidate.ListenPort == existing.ListenPort {
+		if candidate.Protocol == "tcp" && existing.Protocol == "tcp" && server == otherServer && candidate.ListenPort == existing.ListenPort &&
+			(candidate.IngressAddressID == "" || existing.IngressAddressID == "" || candidate.IngressAddressID == existing.IngressAddressID) {
 			return fmt.Errorf("%w: TCP listener port is already assigned", ErrConflict)
 		}
 		otherName, _ := model.Domain(existing.Domain)
 		if name != "" && name == otherName {
 			if server != otherServer {
 				return fmt.Errorf("%w: hostname is already assigned to another server", ErrConflict)
+			}
+			if candidate.IngressAddressID != existing.IngressAddressID && candidate.IngressAddressID != "" && existing.IngressAddressID != "" {
+				return fmt.Errorf("%w: routes for this hostname must use the same ingress IP", ErrConflict)
 			}
 			if candidate.Protocol != "tcp" && existing.Protocol != "tcp" {
 				return fmt.Errorf("%w: hostname is already assigned", ErrConflict)

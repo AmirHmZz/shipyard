@@ -44,7 +44,7 @@ Every MCP token can read runtime output in its selected projects. Shipyard masks
 
 | Tool                           | Project grant | Use                                                                                                                                                   |
 | ------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_application_options`     | Read          | Find environments and existing team-granted server, Git, registry, network, and zone bindings.                                                        |
+| `list_application_options`     | Read          | Find environments and team grants, including ingress IP resource IDs and their server IDs for route selection.                                        |
 | `get_application`              | Read          | Inspect the application, its routes, and current versions. Request a section for runtime, releases, resources, scheduling, networking, or monitoring. |
 | `create_application`           | Configuration | Create a Service or Job in an existing environment.                                                                                                   |
 | `update_application_settings`  | Configuration | Edit source, variables, Compose, limits, networking, published ports, automation, Job schedules, monitoring, logos, or ordering.                      |

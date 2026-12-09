@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,13 +103,13 @@ func TestLinuxGitInlineComposeRenameCleanup(t *testing.T) {
 	if _, err = run(""); err == nil {
 		t.Fatal("missing Dockerfile build succeeded")
 	}
-	if _, err = c.Store.Resource(ctx, route.ID); err == nil {
-		t.Fatal("stale domain retained after failed image build")
+	if _, err = c.Store.Resource(ctx, route.ID); err != nil {
+		t.Fatal("failed build removed the existing route", err)
 	}
 	saved, _ := c.Store.Resource(ctx, app.ID)
 	current, _ := model.Decode[model.App](saved)
-	if len(current.Networking) != 0 {
-		t.Fatal("stale networking retained")
+	if len(current.Networking) != 1 {
+		t.Fatal("failed build removed the existing networking settings")
 	}
 	stillActive, err := c.Store.Active(ctx, app.ID)
 	if err != nil || stillActive.ID != active.ID {
@@ -117,6 +118,9 @@ func TestLinuxGitInlineComposeRenameCleanup(t *testing.T) {
 	save(renamed)
 	if _, err = run(""); err != nil {
 		t.Fatal("renamed service did not deploy", err)
+	}
+	if _, err = c.Store.Resource(ctx, route.ID); err == nil {
+		t.Fatal("successful activation did not retire the obsolete route")
 	}
 	if _, err = run(first.ReleaseID); err != nil {
 		t.Fatal("rollback", err)
@@ -128,5 +132,23 @@ func TestLinuxGitInlineComposeRenameCleanup(t *testing.T) {
 	routes, _ := c.Store.Children(ctx, app.ID, "route")
 	if len(routes) != 0 {
 		t.Fatal("deleted route recreated")
+	}
+	app, err = c.Store.Resource(ctx, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, _ = model.Decode[model.App](app)
+	current.Engine, current.ComposeMode, current.File = "dockerfile", "", "Dockerfile"
+	data, _ := json.Marshal(current)
+	app, err = c.Store.Save(ctx, app.ID, model.ResourceInput{Kind: app.Kind, Name: app.Name, Data: data, Version: app.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = run(""); err != nil {
+		t.Fatal("switch from Compose to Dockerfile", err)
+	}
+	out, err := deploy.Output(ctx, node, "docker", "ps", "-aq", "--filter", "label=shipyard.release="+recovered.ID)
+	if err != nil || out != "" {
+		t.Fatal("engine switch left the previous Compose containers", out, err)
 	}
 }

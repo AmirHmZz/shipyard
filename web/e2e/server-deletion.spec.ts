@@ -210,7 +210,7 @@ for (const theme of ["light", "dark"]) {
     for (const name of [
       "Configure",
       "Team access",
-      "HAProxy settings",
+      "Ingress IPs",
       "Test connection",
       "Delete server",
     ])

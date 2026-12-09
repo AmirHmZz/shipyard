@@ -24,6 +24,7 @@ type Binding struct {
 	Route       model.Route
 	Targets     []model.Target
 	Certificate bool
+	Address     string
 }
 
 func Render(bindings []Binding, options ...Options) (string, error) {
@@ -36,13 +37,16 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := RoutingMaps(bindings); err != nil {
+	assets, err := RoutingAssets(bindings, opts)
+	if err != nil {
 		return "", err
 	}
 	var cfg strings.Builder
-	bind := func(id string, port int, options string) {
-		addresses, exists := opts.Bindings[id]
-		if !exists {
+	bind := func(id, address string, port int, options string) {
+		addresses := opts.Bindings[id]
+		if address != "" {
+			addresses = []string{address}
+		} else if len(addresses) == 0 {
 			addresses = DefaultAddresses(opts.IPv6)
 		}
 		for _, address := range addresses {
@@ -55,20 +59,12 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 	}
 	cfg.WriteString("global\n  log stdout format raw local0\n  master-worker\n  maxconn 4096\n  hard-stop-after 1h\n  stats socket /var/lib/haproxy/admin.sock mode 600 level admin\n\ndefaults\n  log global\n  timeout connect 5s\n  timeout client 1h\n  timeout server 1h\n  timeout tunnel 1h\n\n")
 	renderErrorConfig(&cfg)
-	hasCert := false
-	for _, b := range bindings {
-		if b.Certificate && b.Route.Protocol != "tcp" {
-			hasCert = true
-		}
+	addresses := opts.WebAddresses
+	if addresses == nil {
+		addresses = []string{""}
 	}
-	cfg.WriteString("frontend web\n  mode http\n  errorfiles shipyard\n")
-	bind("web", 80, "")
-	if hasCert {
-		bind("web", 443, " ssl crt /usr/local/etc/haproxy/certs/ strict-sni alpn h2,http/1.1")
-	}
-	cfg.WriteString("  option httplog\n  http-request set-header X-Forwarded-Proto https if { ssl_fc }\n  http-request set-header X-Forwarded-Proto http unless { ssl_fc }\n  option forwardfor\n")
-	if opts.Challenge != nil && len(opts.Challenge.Domains) > 0 {
-		ch := opts.Challenge
+	ch := opts.Challenge
+	if ch != nil && len(ch.Domains) > 0 {
 		if net.ParseIP(ch.Target.Address) == nil || ch.Target.Port < 1 || ch.Target.Port > 65535 {
 			return "", errors.New("invalid ACME backend")
 		}
@@ -78,11 +74,33 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 				return "", errors.New("invalid ACME hostname")
 			}
 		}
-		cfg.WriteString("  acl acme_host req.hdr(host),lower,field(1,:),regsub(\\.$,,) -m str " + strings.Join(ch.Domains, " ") + "\n  acl acme_path path_reg ^/\\.well-known/acme-challenge/[A-Za-z0-9_-]{16,256}$\n  http-request set-var(txn.acme_request) bool(true) if !{ ssl_fc } acme_host acme_path\n  use_backend shipyard_acme if { var(txn.acme_request) -m bool }\n")
-	} else {
-		// Missing transaction variables evaluate false, including hosts with no challenges.
 	}
-	ports := map[int]bool{}
+	for _, address := range addresses {
+		frontend := webFrontend(address)
+		fmt.Fprintf(&cfg, "frontend %s\n  mode http\n  errorfiles shipyard\n", frontend)
+		bind(frontend, address, 80, "")
+		tlsOptions := " strict-sni alpn h2,http/1.1"
+		if address == "" {
+			for _, b := range bindings {
+				if b.Certificate && b.Route.Protocol != "tcp" {
+					bind(frontend, address, 443, " ssl crt /usr/local/etc/haproxy/certs/"+tlsOptions)
+					break
+				}
+			}
+		} else if file := webFile(address, "certificates.list"); len(assets[file]) > 0 {
+			bind(frontend, address, 443, " ssl crt-list /usr/local/etc/haproxy/maps/"+file+tlsOptions)
+		}
+		cfg.WriteString("  option httplog\n  http-request set-header X-Forwarded-Proto https if { ssl_fc }\n  http-request set-header X-Forwarded-Proto http unless { ssl_fc }\n  option forwardfor\n")
+		if ch != nil && len(ch.Domains) > 0 && (address == "" || ch.Address == address) {
+			cfg.WriteString("  acl acme_host req.hdr(host),lower,field(1,:),regsub(\\.$,,) -m str " + strings.Join(ch.Domains, " ") + "\n  acl acme_path path_reg ^/\\.well-known/acme-challenge/[A-Za-z0-9_-]{16,256}$\n  http-request set-var(txn.acme_request) bool(true) if !{ ssl_fc } acme_host acme_path\n  use_backend shipyard_acme if { var(txn.acme_request) -m bool }\n")
+		}
+		cfg.WriteString("  http-request set-var(txn.shipyard_host) req.hdr(host),lower,field(1,:),regsub(\\.$,,)\n")
+		fmt.Fprintf(&cfg, "  http-request set-var(txn.shipyard_backend) var(txn.shipyard_host),map(/usr/local/etc/haproxy/maps/%s)\n", webFile(address, "hosts.map"))
+		fmt.Fprintf(&cfg, "  http-request set-var(txn.shipyard_backend) var(txn.shipyard_host),map_reg(/usr/local/etc/haproxy/maps/%s,not_found) unless { var(txn.shipyard_backend) -m found }\n", webFile(address, "wildcards.map"))
+		fmt.Fprintf(&cfg, "  http-request redirect scheme https code 308 if !{ ssl_fc } !{ var(txn.acme_request) -m bool } { var(txn.shipyard_backend),map(/usr/local/etc/haproxy/maps/%s,0) -m int eq 1 }\n", webFile(address, "redirects.map"))
+		cfg.WriteString("  use_backend %[var(txn.shipyard_backend)]\n  default_backend not_found\n\n")
+	}
+	ports := map[string]bool{}
 	for _, b := range bindings {
 		r := b.Route
 		if r.Protocol != "https" && r.Protocol != "grpc" && r.Protocol != "tcp" {
@@ -94,6 +112,9 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 		if err := r.ValidateRateLimits(); err != nil {
 			return "", err
 		}
+		if r.Protocol == "tcp" && (r.ListenPort == 22 || r.ListenPort == 80 || r.ListenPort == 443 || r.ListenPort < 1 || r.ListenPort > 65535) {
+			return "", errors.New("TCP port is reserved or invalid")
+		}
 		if len(b.Targets) == 0 {
 			continue
 		}
@@ -101,14 +122,13 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 			return "", errors.New("invalid route ID")
 		}
 		if r.Protocol == "tcp" {
-			if r.ListenPort == 80 || r.ListenPort == 443 || r.ListenPort < 1 || ports[r.ListenPort] {
+			key := net.JoinHostPort(b.Address, strconv.Itoa(r.ListenPort))
+			if ports[key] {
 				return "", errors.New("TCP port collision")
 			}
-			ports[r.ListenPort] = true
-			continue
+			ports[key] = true
 		}
 	}
-	cfg.WriteString("  http-request set-var(txn.shipyard_host) req.hdr(host),lower,field(1,:),regsub(\\.$,,)\n  http-request set-var(txn.shipyard_backend) var(txn.shipyard_host),map(/usr/local/etc/haproxy/maps/hosts.map)\n  http-request set-var(txn.shipyard_backend) var(txn.shipyard_host),map_reg(/usr/local/etc/haproxy/maps/wildcards.map,not_found) unless { var(txn.shipyard_backend) -m found }\n  http-request redirect scheme https code 308 if !{ ssl_fc } !{ var(txn.acme_request) -m bool } { var(txn.shipyard_backend),map(/usr/local/etc/haproxy/maps/redirects.map,0) -m int eq 1 }\n  use_backend %[var(txn.shipyard_backend)]\n  default_backend not_found\n\n")
 	cfg.WriteString("backend not_found\n  mode http\n  errorfiles shipyard\n  http-request return status 404 default-errorfiles\n\nbackend unavailable\n  mode http\n  errorfiles shipyard\n  http-request return status 503 default-errorfiles\n\n")
 	if opts.Challenge != nil && len(opts.Challenge.Domains) > 0 {
 		cfg.WriteString(fmt.Sprintf("backend shipyard_acme\n  mode http\n  server dashboard %s check\n\n", net.JoinHostPort(opts.Challenge.Target.Address, strconv.Itoa(opts.Challenge.Target.Port))))
@@ -131,7 +151,7 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 			if id == "" {
 				id = b.ID
 			}
-			bind(id, r.ListenPort, options)
+			bind(id, b.Address, r.ListenPort, options)
 			cfg.WriteString("  default_backend b_" + b.ID + "\n\n")
 		}
 		cfg.WriteString("backend b_" + b.ID + "\n")
@@ -173,6 +193,15 @@ func safeID(s string) bool {
 	return true
 }
 func Apply(ctx context.Context, r remote.Executor, config string, certs map[string][]byte, log io.Writer, routingMaps ...map[string][]byte) error {
+	maps, _ := RoutingMaps(nil)
+	if len(routingMaps) > 0 {
+		maps = routingMaps[0]
+	}
+	return ApplyVerified(ctx, r, config, certs, log, maps, nil)
+}
+
+// ApplyVerified checks the live candidate before discarding its rollback marker.
+func ApplyVerified(ctx context.Context, r remote.Executor, config string, certs map[string][]byte, log io.Writer, maps map[string][]byte, verify func() error) error {
 	if err := recoverPending(ctx, r); err != nil {
 		return fmt.Errorf("recover interrupted HAProxy update: %w", err)
 	}
@@ -197,15 +226,11 @@ func Apply(ctx context.Context, r remote.Executor, config string, certs map[stri
 		return e
 	}
 	defer r.Run(context.WithoutCancel(ctx), remote.Command("rm", "-rf", stage), nil, io.Discard)
-	maps, _ := RoutingMaps(nil)
-	if len(routingMaps) > 0 {
-		maps = routingMaps[0]
-	}
 	if e := r.Run(ctx, remote.Command("mkdir", "-p", stage+"/maps", stage+"/errors"), nil, log); e != nil {
 		return e
 	}
 	for name, content := range maps {
-		if name != "hosts.map" && name != "wildcards.map" && name != "redirects.map" {
+		if name != "hosts.map" && name != "wildcards.map" && name != "redirects.map" && !perAddressAsset.MatchString(name) {
 			return errors.New("invalid routing map name")
 		}
 		if e := deploy.Write(ctx, r, stage+"/maps/"+name, content); e != nil {
@@ -275,6 +300,9 @@ fi
 	applyErr := r.Run(ctx, remote.Command("sh", "-c", script), nil, log)
 	if applyErr == nil {
 		applyErr = awaitGeneration(ctx, r, generation)
+	}
+	if applyErr == nil && verify != nil {
+		applyErr = verify()
 	}
 	if applyErr != nil {
 		recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)

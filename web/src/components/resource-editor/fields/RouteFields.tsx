@@ -3,6 +3,7 @@ import type * as React from "react";
 import type { Options } from "@/components/resource-forms/Options";
 
 import { FormField } from "@/components/FormField";
+import { IngressAddressField } from "@/components/IngressAddressField";
 import { useResourceForm } from "@/components/resource-forms/controller";
 import { SelectControl } from "@/components/SelectControl";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -17,14 +18,25 @@ import { describeError } from "@/lib/api/translate-error";
 
 export type RouteFieldsProps = {
   services: Options["services"];
+  teamId: string;
+  serverId: string;
+  originalIngress: string;
 };
-export function RouteFields({ services }: RouteFieldsProps) {
+export function RouteFields({
+  services,
+  teamId,
+  serverId,
+  originalIngress,
+}: RouteFieldsProps) {
   function handleSelectControlValueChange(value: string) {
     return update("zoneId", value);
   }
 
   function handleInputGroupInputChange(e: React.ChangeEvent<HTMLInputElement>) {
     return update("domain", e.target.value);
+  }
+  function changeIngressAddress(value: string) {
+    update("ingressAddressId", value);
   }
   function handleButtonClick() {
     return void services.refetch();
@@ -57,6 +69,17 @@ export function RouteFields({ services }: RouteFieldsProps) {
           />
         }
       </FormField>
+      <IngressAddressField
+        teamId={teamId}
+        serverId={serverId}
+        value={String(data.ingressAddressId || "")}
+        onValueChange={changeIngressAddress}
+      />
+      {data.ingressAddressId !== originalIngress && originalIngress && (
+        <p className="text-xs text-muted-foreground">
+          Clients with cached DNS may briefly connect to the former IP.
+        </p>
+      )}
       <FormField
         label={<>Subdomain</>}
         labelProps={{ htmlFor: "route-subdomain" }}

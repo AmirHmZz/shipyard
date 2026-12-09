@@ -5,17 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"shipyard/internal/db"
-	"shipyard/internal/deploy"
 	"shipyard/internal/model"
 	"shipyard/internal/providers"
-	"shipyard/internal/remote"
 )
 
 func (c *Controller) GitEvent(ctx context.Context, connection, event string, body []byte, delivery ...string) error {
@@ -244,12 +241,17 @@ func (c *Controller) preview(ctx context.Context, app model.Resource, spec model
 			definitions = append(definitions, model.Route{Protocol: "https", TargetPort: routing.Port, Service: routing.Service})
 		}
 		kept := map[string]bool{}
+		ingress, err := c.Store.IngressState(ctx, preview.ServerID)
+		if err != nil {
+			return err
+		}
 		for index, definition := range definitions {
 			domain := fmt.Sprintf("pr-%d.%s", e.PR, strings.TrimPrefix(spec.PreviewDomain, "*."))
 			if index > 0 {
 				domain = fmt.Sprintf("pr-%d-%d.%s", e.PR, index, strings.TrimPrefix(spec.PreviewDomain, "*."))
 			}
 			route := definition
+			route.IngressAddressID = spec.PreviewIngressAddressID
 			route.Domain = domain
 			route.TLS = "terminate"
 			route.ZoneID = spec.PreviewZoneID
@@ -272,7 +274,9 @@ func (c *Controller) preview(ctx context.Context, app model.Resource, spec model
 				return err
 			}
 			kept[rr.ID] = true
-			_ = c.Store.Enqueue(ctx, "domain", rr.ID, "preview-domain:"+rr.ID+":"+db.NowID(), nil)
+			if ingress.Mode != "active" {
+				_ = c.Store.Enqueue(ctx, "domain", rr.ID, "preview-domain:"+rr.ID+":"+db.NowID(), nil)
+			}
 		}
 		removed := false
 		for _, previous := range routes {
@@ -361,23 +365,7 @@ func (c *Controller) cleanupPreview(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		client, _, err := c.connect(ctx, release.ServerID)
-		if err != nil {
-			return err
-		}
-		engine := deploy.Engine{Remote: client, Log: io.Discard}
-		err = engine.Remove(ctx, release, true)
-		if err == nil {
-			for service := range release.Images {
-				name := "shipyard/" + id
-				if release.App.Engine == "compose" {
-					name += "-" + service
-				}
-				_, _ = deploy.Output(ctx, client, "docker", "image", "rm", name+":"+release.ID)
-			}
-		}
-		client.Close()
-		if err != nil {
+		if err = c.cleanupReleaseArtifacts(ctx, release, removePreviewRelease); err != nil {
 			return err
 		}
 	}
@@ -403,21 +391,6 @@ func (c *Controller) cleanupPreview(ctx context.Context, id string) error {
 	_, e = c.Store.Pool.Exec(ctx, "UPDATE app_runtime SET status='removed' WHERE app_id=$1", id)
 	if e != nil {
 		return e
-	}
-	if len(ids) > 0 {
-		client, _, err := c.connect(ctx, spec.ServerID)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-		for _, releaseID := range ids {
-			if _, err = uuid.Parse(releaseID); err != nil {
-				return err
-			}
-			if _, err = deploy.Output(ctx, client, "rm", "-rf", remote.Root+"/releases/"+releaseID); err != nil {
-				return err
-			}
-		}
 	}
 	if e = c.syncProxy(ctx, spec.ServerID, nil); e != nil {
 		return e

@@ -70,3 +70,13 @@ func TestBindAddressBoundaries(t *testing.T) {
 		t.Fatal(values, err)
 	}
 }
+
+func TestIdleWebPortsStayReserved(t *testing.T) {
+	for _, port := range []int{80, 443} {
+		route := Binding{ID: "tcp", Address: "192.0.2.10",
+			Route: model.Route{Protocol: "tcp", TLS: "passthrough", ListenPort: port}}
+		if _, err := Render([]Binding{route}, Options{WebAddresses: []string{route.Address}}); err == nil {
+			t.Fatalf("TCP route used reserved port %d without HTTP routes or backends", port)
+		}
+	}
+}

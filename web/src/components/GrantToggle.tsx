@@ -15,7 +15,11 @@ export function GrantToggle({ team, granted, grantTeam }: GrantToggleProps) {
   return (
     <div className="flex items-center justify-between rounded-lg border p-3">
       <Label>{team.name}</Label>
-      <Switch checked={granted} onCheckedChange={changeGrant} />
+      <Switch
+        aria-label={team.name}
+        checked={granted}
+        onCheckedChange={changeGrant}
+      />
     </div>
   );
 }

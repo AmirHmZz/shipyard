@@ -202,7 +202,7 @@ func (s *Store) save(ctx context.Context, id string, in model.ResourceInput, che
 		return model.Resource{}, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('resource-tree',0))"); err != nil {
+	if err = lockResourceTree(ctx, tx); err != nil {
 		return model.Resource{}, err
 	}
 	if err = CheckMCPWrite(ctx, tx); err != nil {
@@ -243,6 +243,9 @@ func (s *Store) save(ctx context.Context, id string, in model.ResourceInput, che
 		}
 	}
 	if checkBindings {
+		if e := checkResourceIngress(ctx, tx, id, old, in); e != nil {
+			return model.Resource{}, e
+		}
 		if e := checkResourceZoneAccess(ctx, tx, id, old, in); e != nil {
 			return model.Resource{}, e
 		}
@@ -455,6 +458,27 @@ func (s *Store) save(ctx context.Context, id string, in model.ResourceInput, che
 	if e != nil {
 		return model.Resource{}, e
 	}
+	if in.Kind == "server" && in.Version == 0 && (checkBindings || id == "shipyard-local") {
+		if _, e = tx.Exec(ctx, "INSERT INTO settings(key,value) VALUES($1,'{\"mode\":\"active\"}')", IngressKey(id)); e != nil {
+			return model.Resource{}, e
+		}
+	}
+	if checkBindings && in.Kind == "route" {
+		if e = queueRouteIngress(ctx, tx, id, in.ParentID); e != nil {
+			return model.Resource{}, e
+		}
+	}
+	if checkBindings && in.Kind == "application" {
+		app, e := model.Decode[model.App](old)
+		if e != nil {
+			return model.Resource{}, e
+		}
+		if app.UsesPublicPreviewDomain() && app.PreviewIngressAddressID != "" {
+			if e = updatePreviewIngress(ctx, tx, id, app.PreviewIngressAddressID); e != nil {
+				return model.Resource{}, e
+			}
+		}
+	}
 	return old, tx.Commit(ctx)
 }
 func (s *Store) Project(ctx context.Context, r model.Resource) (model.Resource, error) {
@@ -490,7 +514,7 @@ func (s *Store) Access(ctx context.Context, u model.User, r model.Resource, writ
 		}
 		return s.teamMember(ctx, u.ID, r.TeamID)
 	}
-	if r.Kind == "server" || r.Kind == "git" || r.Kind == "dns" || r.Kind == "zone" || r.Kind == "network" || r.Kind == "registry" {
+	if r.Kind == "server" || r.Kind == "git" || r.Kind == "dns" || r.Kind == "zone" || r.Kind == "network" || r.Kind == "registry" || r.Kind == "ingress-address" {
 		if write {
 			return false
 		}
@@ -746,6 +770,10 @@ func (s *Store) SaveReleaseNetworks(ctx context.Context, r model.Release) error 
 	return err
 }
 func (s *Store) Activate(ctx context.Context, r model.Release) error {
+	return s.ActivateWithRetirement(ctx, r, "")
+}
+
+func (s *Store) ActivateWithRetirement(ctx context.Context, r model.Release, retire string) error {
 	tx, e := s.Pool.Begin(ctx)
 	if e != nil {
 		return e
@@ -773,6 +801,13 @@ func (s *Store) Activate(ctx context.Context, r model.Release) error {
 			return e
 		}
 	}
+	if retire != "" && retire != r.ID {
+		if _, e = tx.Exec(ctx, `INSERT INTO jobs(id,kind,resource_id,payload,dedupe,available_at)
+			VALUES(gen_random_uuid()::text,'drain',$1,jsonb_build_object('releaseId',$2::text),'drain:'||$2,now()+interval '60 seconds')
+			ON CONFLICT(dedupe) DO UPDATE SET state='queued',worker=NULL,lease_until=NULL,available_at=EXCLUDED.available_at,attempts=0`, r.AppID, retire); e != nil {
+			return e
+		}
+	}
 	return tx.Commit(ctx)
 }
 func (s *Store) Retention(ctx context.Context) error {
@@ -785,7 +820,10 @@ func (s *Store) Retention(ctx context.Context) error {
 	if _, e := s.Pool.Exec(ctx, "DELETE FROM settings WHERE key LIKE 'http01:%' AND (value->>'expires')::timestamptz < now()"); e != nil {
 		return e
 	}
-	if _, err := s.Pool.Exec(ctx, "DELETE FROM jobs WHERE state IN ('done','failed') AND created_at<now()-interval '30 days' AND NOT(kind IN ('resource-delete','server-delete') AND EXISTS(SELECT 1 FROM resources WHERE id=jobs.resource_id AND data->>'deleting'='true')) AND NOT(kind='deployment-delete' AND EXISTS(SELECT 1 FROM settings WHERE key='deployment-deletion:'||(jobs.payload->>'deploymentId')))"); err != nil {
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM jobs WHERE state IN ('done','failed') AND created_at<now()-interval '30 days'
+		AND NOT(kind IN ('resource-delete','server-delete') AND EXISTS(SELECT 1 FROM resources WHERE id=jobs.resource_id AND data->>'deleting'='true'))
+		AND NOT(kind='deployment-delete' AND EXISTS(SELECT 1 FROM settings WHERE key='deployment-deletion:'||(jobs.payload->>'deploymentId')))
+		AND NOT(kind='drain' AND state='failed' AND EXISTS(SELECT 1 FROM releases WHERE id=jobs.payload->>'releaseId'))`); err != nil {
 		return err
 	}
 	for _, q := range []string{"DELETE FROM monitoring_incidents WHERE state='resolved' AND resolved_at<now()-interval '30 days'", "DELETE FROM metrics WHERE created_at<now()-interval '30 days'", "DELETE FROM events WHERE created_at<now()-interval '30 days'", "DELETE FROM audit WHERE created_at<now()-interval '90 days'", "DELETE FROM sessions WHERE expires_at<now()", "DELETE FROM invitations WHERE expires_at<now()", "DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'"} {

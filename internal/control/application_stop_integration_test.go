@@ -137,12 +137,7 @@ func TestLinuxStopCancelsReadinessAndRetainsStartupLogs(t *testing.T) {
 		defer stop()
 		r, e := c.Store.Release(cleanup, d.ID)
 		if e == nil {
-			node, _, e := c.connect(cleanup, server.ID)
-			if e == nil {
-				defer node.Close()
-				engine := deploy.Engine{Remote: node}
-				_ = engine.RemoveProject(cleanup, r)
-			}
+			_ = c.cleanupReleaseArtifacts(cleanup, r, deleteApplicationRelease)
 		}
 	}()
 	finished := make(chan error, 1)

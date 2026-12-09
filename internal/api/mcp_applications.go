@@ -16,7 +16,7 @@ import (
 )
 
 func (a *API) addMCPApplicationTools(server *mcp.Server) {
-	registerMCPTool(a, server, "list_application_options", "List environments and granted deployment bindings for a project.", true, a.mcpAppOptions, nil)
+	registerMCPTool(a, server, "list_application_options", "List environments and granted deployment bindings, including ingress IPs and their servers, for a project.", true, a.mcpAppOptions, nil)
 	registerMCPTool(a, server, "get_application", "Read saved application configuration, versions, routes and available permissions.", true, a.mcpAppDetails, nil)
 	registerMCPTool(a, server, "create_application", "Create a Service or Job application. Supply a request UUID and the environment ID.", false, a.mcpCreateApp, func(in mcpCreateAppInput) string { return in.EnvironmentID })
 	registerMCPTool(a, server, "update_application_settings", "Save one application configuration section using its dashboard fields and current version where applicable.", false, a.mcpAppSettings, func(in mcpAppSettingsInput) string { return in.ApplicationID })

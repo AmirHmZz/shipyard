@@ -3,13 +3,9 @@ package control
 import (
 	"context"
 	"errors"
-	"github.com/google/uuid"
-	"io"
+	"fmt"
+
 	"shipyard/internal/db"
-	"shipyard/internal/deploy"
-	"shipyard/internal/model"
-	"shipyard/internal/remote"
-	"strings"
 )
 
 const releaseInUse = `EXISTS(SELECT 1 FROM app_runtime WHERE app_id=r.app_id AND release_id=r.id)
@@ -78,69 +74,23 @@ func (c *Controller) prune(ctx context.Context, app string) error {
 	if err != nil {
 		return err
 	}
-	all := map[string]model.Release{}
-	for _, id := range ids {
-		r, e := c.Store.Release(ctx, id)
-		if e != nil {
-			return e
-		}
-		all[id] = r
-	}
+	var result error
 	for _, id := range ids {
 		if keep[id] {
 			continue
 		}
-		r := all[id]
-		if _, err := uuid.Parse(r.ID); err != nil || r.Directory != remote.Root+"/releases/"+r.ID {
-			return errors.New("invalid managed release directory")
+		r, err := c.Store.Release(ctx, id)
+		if err == nil {
+			err = c.cleanupReleaseArtifacts(ctx, r, retireRelease)
 		}
-		client, _, e := c.connect(ctx, r.ServerID)
-		if e != nil {
-			return e
+		if err == nil {
+			err = c.finishPrune(ctx, id)
 		}
-		if e = c.recordApplicationVolumes(ctx, client, r); e != nil {
-			client.Close()
-			return e
-		}
-		engine := deploy.Engine{Remote: client, Log: io.Discard}
-		if r.App.Engine == "dockerfile" && !r.App.IsJob() {
-			if e = engine.Remove(ctx, r, false); e != nil {
-				client.Close()
-				return e
-			}
-		}
-		for service := range r.Images {
-			name := "shipyard/" + r.AppID
-			if r.App.Engine == "compose" {
-				name += "-" + service
-			}
-			tag := name + ":" + r.ID
-			if _, removeErr := deploy.Output(ctx, client, "docker", "image", "rm", tag); removeErr != nil {
-				remaining, listErr := deploy.Output(ctx, client, "docker", "image", "ls", "-q", "--filter", "reference="+tag)
-				if listErr != nil || remaining != "" {
-					client.Close()
-					return errors.Join(removeErr, listErr)
-				}
-			}
-		}
-		referenced := false
-		for key, other := range all {
-			if keep[key] && strings.Contains(other.Compose, r.Directory+"/") {
-				referenced = true
-			}
-		}
-		if !referenced {
-			if _, e = deploy.Output(ctx, client, "rm", "-rf", r.Directory); e != nil {
-				client.Close()
-				return e
-			}
-		}
-		client.Close()
-		if e = c.finishPrune(ctx, id); e != nil {
-			return e
+		if err != nil {
+			result = errors.Join(result, fmt.Errorf("clean release %s: %w", id, err))
 		}
 	}
-	return nil
+	return result
 }
 
 func (c *Controller) finishPrune(ctx context.Context, id string) error {

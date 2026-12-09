@@ -210,31 +210,37 @@ func (s *Store) MCPCheckApplication(ctx context.Context, tokenHash, app string) 
 }
 
 type MCPApplicationOption struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	ServerID string `json:"serverId,omitempty"`
 }
 
 func (s *Store) MCPApplicationOptions(ctx context.Context, tokenHash, projectID, after string, limit int) ([]MCPApplicationOption, error) {
 	rows, err := s.Pool.Query(ctx, `WITH project AS (`+mcpAuthorizedProjects+`),
 	options AS (
-		SELECT env.id,env.name,env.kind FROM project p JOIN resources env ON env.parent_id=p.id AND env.team_id=p.team_id
+		SELECT env.id,env.name,env.kind,'' AS server_id FROM project p JOIN resources env ON env.parent_id=p.id AND env.team_id=p.team_id
 		WHERE p.id=$2 AND env.kind='environment' AND env.data->>'deleting' IS DISTINCT FROM 'true'
 		UNION
-		SELECT r.id,r.name,r.kind FROM project p JOIN resource_grants g ON g.team_id=p.team_id
+		SELECT r.id,r.name,r.kind,'' FROM project p JOIN resource_grants g ON g.team_id=p.team_id
 		JOIN resources r ON r.id=g.resource_id
 		WHERE p.id=$2 AND r.kind IN ('server','git','registry','network','zone') AND r.data->>'deleting' IS DISTINCT FROM 'true'
 		AND (r.kind<>'git' OR r.team_id='')
 		UNION
-		SELECT r.id,r.name,r.kind FROM project p JOIN resources r ON r.team_id=p.team_id
+		SELECT r.id,r.name,r.kind,'' FROM project p JOIN resources r ON r.team_id=p.team_id
 		WHERE p.id=$2 AND r.kind='git' AND r.data->>'status'='ready' AND r.data->>'deleting' IS DISTINCT FROM 'true'
-	) SELECT id,name,kind FROM options WHERE id>$3 ORDER BY id LIMIT $4`, tokenHash, projectID, after, limit)
+		UNION
+		SELECT r.id,r.name,r.kind,r.parent_id FROM project p JOIN resource_grants g ON g.team_id=p.team_id
+		JOIN resources r ON r.id=g.resource_id JOIN resources host ON host.id=r.parent_id AND host.kind='server'
+		WHERE p.id=$2 AND r.kind='ingress-address' AND host.data->>'deleting' IS DISTINCT FROM 'true'
+		AND EXISTS(SELECT FROM resource_grants sg WHERE sg.resource_id=host.id AND sg.team_id=p.team_id)
+	) SELECT id,name,kind,server_id FROM options WHERE id>$3 ORDER BY id LIMIT $4`, tokenHash, projectID, after, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (MCPApplicationOption, error) {
 		var item MCPApplicationOption
-		err := row.Scan(&item.ID, &item.Name, &item.Kind)
+		err := row.Scan(&item.ID, &item.Name, &item.Kind, &item.ServerID)
 		return item, err
 	})
 }

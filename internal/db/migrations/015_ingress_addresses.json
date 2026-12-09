@@ -1,0 +1,11 @@
+{
+  "name": "Server ingress addresses",
+  "up": {
+    "classification": "non-destructive",
+    "impact": "Register each server's primary IP, preserve existing team access, and queue an independently validated proxy cutover."
+  },
+  "down": {
+    "classification": "non-destructive",
+    "impact": "Remove unused ingress metadata. Downgrade is blocked once ingress addresses have been adopted by a server."
+  }
+}

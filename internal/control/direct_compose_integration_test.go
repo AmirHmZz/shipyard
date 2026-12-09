@@ -40,6 +40,32 @@ func TestLinuxDirectComposeDeployAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	failedApp := resource(t, c, "application", "", team.ID, model.App{
+		Source: "compose", Engine: "compose", ServerID: server.ID, Context: ".", File: "compose.yaml",
+		ReadinessMode: "container", HealthTimeout: 5,
+	}, map[string]string{"compose": "services:\n  broken:\n    image: busybox:1.37.0\n    command: [sh, -c, 'exit 1']\n"})
+	failedFirst, err := c.Queue(ctx, failedApp, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.deploy(ctx, failedFirst.ID); err == nil {
+		t.Fatal("first Compose deployment unexpectedly passed readiness")
+	}
+	if _, err = c.Store.Release(ctx, failedFirst.ID); err != nil {
+		t.Fatal("fixture did not reach container startup", err)
+	}
+	if err = c.prune(ctx, failedApp.ID); err != nil {
+		t.Fatal("pruning failed first Compose deployment", err)
+	}
+	failedNode, _, err := c.connect(ctx, server.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedContainers, err := deploy.Output(ctx, failedNode, "docker", "ps", "-aq", "--filter", "label=shipyard.release="+failedFirst.ID)
+	failedNode.Close()
+	if err != nil || failedContainers != "" {
+		t.Fatal("failed first Compose deployment left containers", failedContainers, err)
+	}
 	c.GitFactory = func(model.Git, map[string]string) providers.GitProvider {
 		t.Fatal("Direct Compose tried to fetch Git")
 		return nil

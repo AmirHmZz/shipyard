@@ -16,6 +16,16 @@ If preparation fails, the previous application remains available. Once reset sta
 
 In **Deployments**, use **Delete deployment** to remove a completed, inactive deployment, its logs, retained rollback release and unused artifacts. Active deployments, running deployments and pending rollback targets are protected. Cleanup runs durably in the background; use **Retry** if it needs attention. Deleting deployment history preserves application data and the active runtime. **Delete application** remains a separate action and preserves persistent volumes and bind-mounted data.
 
+## Build and release cleanup
+
+Shipyard records build attempts before transferring source. It removes temporary build files after the build and retries cleanup after a disconnect or restart. Failed and cancelled deployments remain in history while Shipyard removes eligible containers, release image tags, and managed files, including artifacts created before the release was saved. Successful deployments retain the ten newest healthy releases and any releases still needed by the active runtime, a queued rollback, or a Job.
+
+Workspaces stay available while a retained release or container bind mount uses them. Shipyard revisits deferred workspaces and preserves modified or unverified files for review. Check deployment events and controller logs for cleanup errors or work blocked by host identity, connectivity, or file ownership. Stale Compose routes and settings are removed after the replacement activates. DNS cleanup can retry independently of deployment readiness.
+
+Remote Debian and Ubuntu hosts use `flock` from `util-linux` to serialize deployment writes and cleanup. Shipyard provisions it on new hosts and includes it in the native executor. Existing remote hosts need that command available before deployment or cleanup.
+
+On the deployment host, `docker system df -v` shows Docker storage usage and `docker buildx du` shows cache usage for the selected builder. Configure BuildKit garbage collection and Docker log rotation on that host. Keep release image tags needed for rollback when reclaiming Docker storage.
+
 ## Failed version changes
 
 Root-only operation state and encrypted backups live under /var/lib/shipyard/upgrades/<operation-id>. Preflight failures preserve the installed version. Automatic recovery restores compatible images and only non-destructive reverse migrations. **recovery_required** retains maintenance when this is unsafe. It never runs an unapproved destructive recovery.

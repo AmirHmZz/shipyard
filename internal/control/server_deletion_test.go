@@ -21,6 +21,7 @@ type deletionNode struct {
 	containers  []deletionContainer
 	volumes     []deletionVolume
 	networks    []DockerNetwork
+	imageTags   map[string]string
 	removed     []string
 	fail        bool
 	failCommand string
@@ -39,6 +40,18 @@ func (n *deletionNode) RunSeparated(ctx context.Context, cmd string, in io.Reade
 func (n *deletionNode) Run(_ context.Context, cmd string, _ io.Reader, out io.Writer) error {
 	if n.fail {
 		return errors.New("SSH disconnected")
+	}
+	if strings.HasPrefix(cmd, remote.Command("flock")+" ") {
+		_, wrapped, ok := strings.Cut(cmd, remote.Command("sh", "-c")+" ")
+		if !ok {
+			return errors.New("missing host lock command")
+		}
+		unquote := func(arg string) string { return strings.ReplaceAll(arg[1:len(arg)-1], "'\"'\"'", "'") }
+		_, fenced, ok := strings.Cut(unquote(wrapped), "; exec sh -c ")
+		if !ok {
+			return nil // Acquire or release the test host lock.
+		}
+		cmd = unquote(fenced)
 	}
 	if cmd == n.failCommand {
 		n.failCommand = ""
@@ -89,7 +102,30 @@ func (n *deletionNode) Run(_ context.Context, cmd string, _ io.Reader, out io.Wr
 				break
 			}
 		}
-	case strings.HasPrefix(cmd, remote.Command("docker", "ps", "-aq", "--filter")), strings.HasPrefix(cmd, remote.Command("docker", "image", "ls")), strings.HasPrefix(cmd, remote.Command("sh", "-c")), strings.HasPrefix(cmd, remote.Command("rm", "-rf")):
+	case strings.HasPrefix(cmd, remote.Command("docker", "image", "ls", "-q")):
+		for tag, id := range n.imageTags {
+			if strings.Contains(cmd, remote.Quote("reference="+tag)) {
+				_, _ = io.WriteString(out, id)
+			}
+		}
+	case strings.HasPrefix(cmd, remote.Command("docker", "image", "ls")):
+		for tag, id := range n.imageTags {
+			repo, version, _ := strings.Cut(tag, ":")
+			if err := json.NewEncoder(out).Encode(map[string]string{"Repository": repo, "Tag": version, "ID": id}); err != nil {
+				return err
+			}
+		}
+	case strings.HasPrefix(cmd, remote.Command("docker", "image", "rm")):
+		for tag := range n.imageTags {
+			if strings.Contains(cmd, remote.Quote(tag)) {
+				delete(n.imageTags, tag)
+				n.removed = append(n.removed, tag)
+			}
+		}
+	case strings.HasPrefix(cmd, remote.Command("docker", "ps", "-aq", "--filter")),
+		strings.HasPrefix(cmd, remote.Command("sh", "-c")),
+		strings.HasPrefix(cmd, remote.Command("rm", "-f")),
+		cmd == remote.Command("mkdir", "-p", remote.Root+"/locks"):
 	default:
 		return errors.New("unexpected command: " + cmd)
 	}

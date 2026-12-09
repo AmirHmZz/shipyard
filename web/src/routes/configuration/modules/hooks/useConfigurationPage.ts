@@ -18,7 +18,8 @@ function fallbackPath(
   if (kind === "zone") return "/dns";
   if (kind === "application") return "/projects";
   if (kind === "route" && resource) return `/applications/${resource.parentId}`;
-  if (kind === "server" || kind === "haproxy") return "/servers";
+  if (kind === "server" || kind === "haproxy" || kind === "ingress")
+    return "/servers";
   return "/integrations";
 }
 export function useConfigurationPage() {

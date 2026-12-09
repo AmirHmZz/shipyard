@@ -77,7 +77,7 @@ func (e *Engine) WriteInlineCompose(ctx context.Context, r model.Release, source
 	if err := r.App.ValidateCompose(source); err != nil {
 		return err
 	}
-	return Write(ctx, e.Remote, r.Directory+"/inline-compose.yaml", []byte(source))
+	return Write(ctx, e.mutator(), r.Directory+"/inline-compose.yaml", []byte(source))
 }
 
 func buildPathToCheck(r model.Release, base string) string {
@@ -89,7 +89,8 @@ func buildPathToCheck(r model.Release, base string) string {
 
 // Render all declared services, including inactive profiles, before any image build.
 func (e *Engine) RenderCompose(ctx context.Context, r model.Release, contextDir, file string) (map[string]any, error) {
-	args := []string{"env", "DOCKER_CONFIG=" + r.Directory + "/auth", "docker", "compose", "--ansi", "never", "--progress", "plain", "-p", Project(r), "--project-directory", contextDir, "--env-file", r.Directory + "/build.env", "-f", file}
+	buildDir := e.buildDirectory(r)
+	args := []string{"env", "DOCKER_CONFIG=" + buildDir + "/auth", "docker", "compose", "--ansi", "never", "--progress", "plain", "-p", Project(r), "--project-directory", contextDir, "--env-file", buildDir + "/build.env", "-f", file}
 	args = append(args, "--profile", "*", "config", "--format", "json")
 	raw, err := Output(ctx, e.Remote, args...)
 	if err != nil {

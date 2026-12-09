@@ -26,6 +26,18 @@ const routeRateLimits = {
   description:
     "Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins.",
 };
+const ingressSelection = {
+  ingressAddressId: {
+    ...str,
+    description:
+      "Ingress address resource granted to the route's team on its deployment server.",
+  },
+  previewIngressAddressId: {
+    ...str,
+    description:
+      "Ingress address shared by this application's public preview routes.",
+  },
+};
 
 const schemas = {
   RouteRateLimit: object({
@@ -492,7 +504,7 @@ const schemas = {
     parentId: str,
     data: {
       ...obj,
-      properties: { rateLimits: routeRateLimits },
+      properties: { rateLimits: routeRateLimits, ...ingressSelection },
       description:
         "Kind-specific configuration. Registry resources use RegistryConfiguration and encrypted secrets.password, with administrator-managed team grants and automatic image authentication. Application readiness and preview settings use ApplicationChecks. Server resources use ServerConfiguration; connection and daemonId are managed by Shipyard.",
     },
@@ -513,7 +525,10 @@ const schemas = {
       },
       teamId: str,
       parentId: str,
-      data: { ...obj, properties: { rateLimits: routeRateLimits } },
+      data: {
+        ...obj,
+        properties: { rateLimits: routeRateLimits, ...ingressSelection },
+      },
       secrets: { type: "object", additionalProperties: str },
       variables: {
         type: "object",
@@ -1592,6 +1607,39 @@ add(
 paths["/servers/{id}/haproxy"].put.responses[202] =
   paths["/servers/{id}/haproxy"].put.responses[200];
 delete paths["/servers/{id}/haproxy"].put.responses[200];
+schemas.IngressAddress = input({ address: str }, ["address"]);
+schemas.IngressOption = object({ id: str, address: str, serverId: str });
+schemas.ServerIngress = object({
+  addresses: array(ref("Resource")),
+  detected: array(object({ address: str, interface: str })),
+  discoveryError: str,
+  migration: nullable(object({ state: str, error: str })),
+});
+add(
+  "/servers/{id}/ingress-addresses",
+  "get",
+  "Discover assigned public IPs and read ingress registration and migration status (platform admin)",
+  ref("ServerIngress"),
+);
+add(
+  "/servers/{id}/ingress-addresses",
+  "post",
+  "Register a detected public IP as a grantable ingress resource (platform admin)",
+  ref("Resource"),
+  ref("IngressAddress"),
+);
+add(
+  "/servers/{id}/ingress-addresses/retry",
+  "post",
+  "Retry migration of legacy routes to the server's primary IP (platform admin)",
+  ref("Ok"),
+);
+add(
+  "/teams/{id}/ingress-addresses",
+  "get",
+  "List ingress IPs granted to the specified team on its deployment servers",
+  array(ref("IngressOption")),
+);
 const hostnameGrant = {
   mode: { type: "string", enum: ["whole", "scoped"] },
   patterns: array(str),

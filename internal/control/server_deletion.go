@@ -207,6 +207,10 @@ func (c *Controller) serverDeletionResources(ctx context.Context, server string)
 	}
 	for _, r := range all {
 		include := selected[r.ID] || (r.Kind == "route" && selected[r.ParentID])
+		if r.Kind == "ingress-address" && r.ParentID == server {
+			include = true
+			m.Plan.Remove = append(m.Plan.Remove, DeletionItem{"ingress-address", r.ID, r.Name, "Ingress address and its team grants"})
+		}
 		if r.Kind == "network" {
 			n, _ := model.Decode[model.Network](r)
 			include = n.ServerID == server
@@ -383,6 +387,24 @@ func (c *Controller) inventoryServerDeletion(ctx context.Context, m *serverDelet
 				external[name] = true
 			}
 		}
+	}
+	artifactRows, err := c.Store.Pool.Query(ctx, `SELECT substr(key,length('release-artifacts:')+1) FROM settings
+		WHERE starts_with(key,'release-artifacts:') AND value->>'server'=$1 AND value->>'daemon'=$2 AND value->>'retired'='true'`, m.Plan.ServerID, identity)
+	if err != nil {
+		return err
+	}
+	for artifactRows.Next() {
+		var id string
+		if err = artifactRows.Scan(&id); err != nil {
+			artifactRows.Close()
+			return err
+		}
+		releaseIDs[id] = true
+	}
+	err = artifactRows.Err()
+	artifactRows.Close()
+	if err != nil {
+		return err
 	}
 	m.Images = map[string]string{}
 	jobRows, jobErr := c.Store.Pool.Query(ctx, "SELECT a.container FROM job_attempts a JOIN job_runs r ON r.id=a.run_id WHERE r.app_id=ANY($1)", m.Apps)
@@ -575,21 +597,29 @@ func (c *Controller) inventoryDeletionFiles(ctx context.Context, m *serverDeleti
 		return e
 	}
 	sourceFiles := map[string]string{}
+	var attemptDirs []string
 	for id := range releases {
 		if _, err := uuid.Parse(id); err != nil {
 			return errors.New("invalid release identity")
 		}
-		file := root + "/releases/" + id + "/.shipyard-files.sha256"
-		data, err := deploy.Output(ctx, node, "sh", "-c", safeFileCheck(file)+"; if [ -f "+remote.Quote(file)+" ]; then cat "+remote.Quote(file)+"; fi")
+		files, err := releaseSourceFiles(ctx, node, releaseDirectory(id))
 		if err != nil {
 			return err
 		}
-		for _, line := range strings.Split(data, "\n") {
-			if len(line) > 66 && line[64:66] == "  " {
-				p := line[66:]
-				if strings.HasPrefix(p, root+"/releases/"+id+"/source/") && path.Clean(p) == p {
-					sourceFiles[p] = line[:64]
+		for file, digest := range files {
+			sourceFiles[file] = digest
+		}
+		a, err := c.loadArtifacts(ctx, id)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if a.Server == m.Plan.ServerID && a.Daemon == m.Plan.DaemonID {
+			for _, attempt := range a.Attempts {
+				attemptID, err := uuid.Parse(attempt)
+				if err != nil || attemptID.String() != attempt {
+					return errors.New("invalid build attempt identity")
 				}
+				attemptDirs = append(attemptDirs, buildAttemptDirectory(id, attempt)+"/")
 			}
 		}
 	}
@@ -617,7 +647,13 @@ func (c *Controller) inventoryDeletionFiles(ctx context.Context, m *serverDeleti
 		managed := false
 		if len(parts) >= 3 && parts[0] == "releases" && releases[parts[1]] {
 			tail := strings.Join(parts[2:], "/")
-			managed = tail == "inline-compose.yaml" || tail == "runtime.json" || tail == "build.json" || tail == "build.env" || tail == "auth/config.json" || tail == ".shipyard-files.sha256" || strings.HasPrefix(tail, "secret-") && model.ValidEnv(strings.TrimPrefix(tail, "secret-")) || sourceFiles[p] != ""
+			managed = managedReleaseFile(tail) || sourceFiles[p] != ""
+			for _, attempt := range attemptDirs {
+				if strings.HasPrefix(p, attempt) {
+					managed = true
+					break
+				}
+			}
 		}
 		if len(parts) >= 2 && parts[0] == "proxy" && m.Proxy != nil {
 			tail := strings.Join(parts[1:], "/")
@@ -641,6 +677,16 @@ func (c *Controller) inventoryDeletionFiles(ctx context.Context, m *serverDeleti
 		}
 		if !managed || path.Clean(p) != p || strings.ContainsAny(p, "\r\n") {
 			m.Plan.Preserve = append(m.Plan.Preserve, DeletionItem{"file", p, p, "Unknown file or bind-mounted data"})
+			continue
+		}
+		if wanted := sourceFiles[p]; strings.HasPrefix(wanted, "symlink:") {
+			hash, err := sourceLinkDigest(ctx, node, p)
+			if err != nil || hash != wanted {
+				m.Plan.Preserve = append(m.Plan.Preserve, DeletionItem{"file", p, p, "Source link changed since transfer"})
+				continue
+			}
+			m.Files = append(m.Files, deletionFile{p, hash})
+			m.Plan.Remove = append(m.Plan.Remove, DeletionItem{"file", p, p, "Verified managed source link"})
 			continue
 		}
 		hash, err := deploy.Output(ctx, node, "sh", "-c", safeFileCheck(p)+"; sha256sum "+remote.Quote(p))
@@ -1205,6 +1251,12 @@ func (c *Controller) deleteServer(ctx context.Context, job model.Job) (result er
 	if _, e = tx.Exec(ctx, `DELETE FROM settings WHERE key=$1 OR (starts_with(key,'network-lease:') AND (value->>'application'=ANY($2) OR EXISTS(SELECT 1 FROM unnest($3::text[]) id WHERE starts_with(key,'network-lease:'||id||':')))) OR EXISTS(SELECT 1 FROM unnest($2::text[]) id WHERE starts_with(key,'preview-event:'||id||':') OR starts_with(key,'application-volumes:'||id||':')) OR (starts_with(key,'application-volumes:') AND right(key,length($4::text)+1)=':'||$4::text)`, ProxySettingsKey(job.ResourceID), m.Apps, m.Networks, job.ResourceID); e != nil {
 		return e
 	}
+	if _, e = tx.Exec(ctx, "DELETE FROM settings WHERE key=$1", db.IngressKey(job.ResourceID)); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, "DELETE FROM settings WHERE starts_with(key,'release-artifacts:') AND value->>'server'=$1", job.ResourceID); e != nil {
+		return e
+	}
 	if _, e = tx.Exec(ctx, "DELETE FROM resources WHERE id=ANY($1)", m.Resources); e != nil {
 		return e
 	}
@@ -1235,6 +1287,12 @@ func removeDeletionFile(ctx context.Context, node remote.Executor, f deletionFil
 	script := safeFileCheck(p) + "; if [ -e " + remote.Quote(p) + " ]; then actual=$(sha256sum " + remote.Quote(p) + "); [ \"${actual%% *}\" = " + remote.Quote(f.Hash) + " ] || { echo 'Managed file changed since review'; exit 1; }; rm -- " + remote.Quote(p) + "; fi"
 	if strings.HasPrefix(f.Hash, "socket:") {
 		script = safeFileCheck(p) + "; if [ -e " + remote.Quote(p) + " ]; then [ -S " + remote.Quote(p) + " ] && [ \"$(stat -c '%d:%i' " + remote.Quote(p) + ")\" = " + remote.Quote(strings.TrimPrefix(f.Hash, "socket:")) + " ] || exit 1; rm -- " + remote.Quote(p) + "; fi"
+	}
+	if strings.HasPrefix(f.Hash, "symlink:") {
+		script = safeFileCheck(path.Dir(p)) + "; if [ -e " + remote.Quote(p) + " ] || [ -L " + remote.Quote(p) +
+			" ]; then [ -L " + remote.Quote(p) + " ]; hash=$(" + remote.Command("readlink", "-z", "--", p) +
+			" | sha256sum); [ \"${hash%% *}\" = " + remote.Quote(strings.TrimPrefix(f.Hash, "symlink:")) +
+			" ]; rm -- " + remote.Quote(p) + "; fi"
 	}
 	if err := node.Run(ctx, remote.Command("sh", "-c", script), nil, io.Discard); err != nil {
 		return fmt.Errorf("remove managed file %s: %w", p, err)

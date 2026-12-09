@@ -75,6 +75,9 @@ export function useApplicationPreviewsForm(app: Resource) {
   function setZone(value: string) {
     dispatch({ type: "zone_changed", value });
   }
+  function setIngressAddress(value: string) {
+    dispatch({ type: "ingress_changed", value });
+  }
   function saveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -109,6 +112,10 @@ export function useApplicationPreviewsForm(app: Resource) {
             previews: state.enabled,
             previewDomain: preview.data.domain,
             previewZoneId: preview.data.zone,
+            previewIngressAddressId:
+              state.enabled && routing.mode !== "private"
+                ? state.ingressAddressId
+                : "",
           },
         },
       },
@@ -164,6 +171,7 @@ export function useApplicationPreviewsForm(app: Resource) {
       setEnabled,
       setDomain,
       setZone,
+      setIngressAddress,
       saveSettings,
       approvePreview,
       handleApproval,

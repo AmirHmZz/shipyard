@@ -3803,6 +3803,194 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{id}/ingress-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Discover assigned public IPs and read ingress registration and migration status (platform admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServerIngress"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Register a detected public IP as a grantable ingress resource (platform admin) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IngressAddress"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Resource"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{id}/ingress-addresses/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry migration of legacy routes to the server's primary IP (platform admin) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Ok"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/teams/{id}/ingress-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List ingress IPs granted to the specified team on its deployment servers */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IngressOption"][];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/zones/{id}/grants": {
         parameters: {
             query?: never;
@@ -7165,6 +7353,10 @@ export interface components {
             data: {
                 /** @description Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins. */
                 rateLimits?: components["schemas"]["RouteRateLimit"][];
+                /** @description Ingress address resource granted to the route's team on its deployment server. */
+                ingressAddressId?: string;
+                /** @description Ingress address shared by this application's public preview routes. */
+                previewIngressAddressId?: string;
             } & {
                 [key: string]: unknown;
             };
@@ -7186,6 +7378,10 @@ export interface components {
             data: {
                 /** @description Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins. */
                 rateLimits?: components["schemas"]["RouteRateLimit"][];
+                /** @description Ingress address resource granted to the route's team on its deployment server. */
+                ingressAddressId?: string;
+                /** @description Ingress address shared by this application's public preview routes. */
+                previewIngressAddressId?: string;
             } & {
                 [key: string]: unknown;
             };
@@ -7730,6 +7926,10 @@ export interface components {
             data: {
                 /** @description Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins. */
                 rateLimits?: components["schemas"]["RouteRateLimit"][];
+                /** @description Ingress address resource granted to the route's team on its deployment server. */
+                ingressAddressId?: string;
+                /** @description Ingress address shared by this application's public preview routes. */
+                previewIngressAddressId?: string;
             } & {
                 [key: string]: unknown;
             };
@@ -7741,6 +7941,26 @@ export interface components {
                 [key: string]: string | null;
             };
             version?: number;
+        };
+        IngressAddress: {
+            address: string;
+        };
+        IngressOption: {
+            id: string;
+            address: string;
+            serverId: string;
+        };
+        ServerIngress: {
+            addresses: components["schemas"]["Resource"][];
+            detected: {
+                address: string;
+                interface: string;
+            }[];
+            discoveryError: string;
+            migration: {
+                state: string;
+                error: string;
+            } | null;
         };
         TeamZoneGrant: {
             teamId: string;

@@ -17,10 +17,27 @@ type Options struct {
 	Challenge *Challenge
 	IPv6      bool
 	Bindings  Bindings
+	// A non-nil list enables per-address frontends.
+	WebAddresses []string
 }
 type Challenge struct {
 	Domains []string
 	Target  model.Target
+	Address string
+}
+
+func webFrontend(address string) string {
+	if address == "" {
+		return "web"
+	}
+	return "web_" + fmt.Sprintf("%x", []byte(net.ParseIP(address)))
+}
+
+func webFile(address, name string) string {
+	if address == "" {
+		return name
+	}
+	return webFrontend(address) + "-" + name
 }
 
 func DefaultAddresses(ipv6 bool) []string {
@@ -31,10 +48,25 @@ func DefaultAddresses(ipv6 bool) []string {
 	return addresses
 }
 
+func DashboardAddress(server model.Server) string {
+	raw := server.IPv4
+	if raw == "" {
+		raw = server.IPv6
+	}
+	ip, err := netip.ParseAddr(raw)
+	if err != nil {
+		return ""
+	}
+	return ip.Unmap().String()
+}
+
 // HTTPSProbeAddresses reaches the configured listener from the host namespace.
 // Wildcard binds are dialed through loopback; explicit binds retain their IP.
-func HTTPSProbeAddresses(bindings Bindings) []string {
+func HTTPSProbeAddresses(bindings Bindings, explicit ...string) []string {
 	addresses := bindings["web"]
+	if len(explicit) != 0 {
+		addresses = explicit
+	}
 	if len(addresses) == 0 {
 		addresses = DefaultAddresses(false)
 	}

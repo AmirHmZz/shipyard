@@ -21,6 +21,8 @@ import (
 
 type Engine struct {
 	DockerBuildProxyURL string
+	BuildDirectory      string
+	Mutations           remote.Executor
 	RenderedConfig      func(context.Context, *model.Release, map[string]any) error
 	Guard               func(context.Context) error
 	Remote              remote.Executor
@@ -30,8 +32,22 @@ type Engine struct {
 	ValidateConfig      func(context.Context, model.Release, map[string]any) error
 }
 
+func (e *Engine) mutator() remote.Executor {
+	if e.Mutations != nil {
+		return e.Mutations
+	}
+	return e.Remote
+}
+
+func (e *Engine) buildDirectory(r model.Release) string {
+	if e.BuildDirectory != "" {
+		return e.BuildDirectory
+	}
+	return r.Directory
+}
+
 func (e *Engine) buildEnv(r *model.Release) []string {
-	args := []string{"env", "DOCKER_CONFIG=" + r.Directory + "/auth"}
+	args := []string{"env", "DOCKER_CONFIG=" + e.buildDirectory(*r) + "/auth"}
 	if e.DockerBuildProxyURL != "" {
 		args = append(args, "HTTP_PROXY="+e.DockerBuildProxyURL, "HTTPS_PROXY="+e.DockerBuildProxyURL)
 	}
@@ -48,7 +64,7 @@ func Write(ctx context.Context, r remote.Executor, path string, b []byte) error 
 func (e *Engine) cleanupTemporary(ctx context.Context, paths ...string) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_ = e.Remote.Run(cleanup, remote.Command(append([]string{"rm", "-f"}, paths...)...), nil, io.Discard)
+	_ = e.mutator().Run(cleanup, remote.Command(append([]string{"rm", "-f"}, paths...)...), nil, io.Discard)
 }
 func (e *Engine) command(ctx context.Context, args ...string) error {
 	if e.Guard != nil {
@@ -65,7 +81,7 @@ func (e *Engine) command(ctx context.Context, args ...string) error {
 			return e.runComposeProgress(ctx, remote.Command(args...))
 		}
 	}
-	return e.Remote.Run(ctx, remote.Command(args...), nil, output)
+	return e.mutator().Run(ctx, remote.Command(args...), nil, output)
 }
 func (e *Engine) runComposeProgress(ctx context.Context, command string) error {
 	if e.Guard != nil {
@@ -78,7 +94,7 @@ func (e *Engine) runComposeProgress(ctx context.Context, command string) error {
 		output = io.Discard
 	}
 	progress := &composeProgress{output: output, states: map[string]string{}}
-	err := e.Remote.Run(ctx, command, nil, progress)
+	err := e.mutator().Run(ctx, command, nil, progress)
 	progress.Flush()
 	return err
 }
@@ -92,13 +108,14 @@ func Project(r model.Release) string {
 	return "sy-" + r.AppID
 }
 func (e *Engine) Transfer(ctx context.Context, r model.Release, source func(io.Writer) error) error {
-	if err := e.command(ctx, "mkdir", "-p", r.Directory+"/source", r.Directory+"/auth"); err != nil {
+	destination := e.buildDirectory(r) + "/source"
+	if err := e.command(ctx, "sh", "-c", "umask 077; exec "+remote.Command("mkdir", "-p", destination)); err != nil {
 		return err
 	}
 	reader, writer := io.Pipe()
 	done := make(chan error, 1)
 	go func() { err := source(writer); writer.CloseWithError(err); done <- err }()
-	err := e.Remote.Run(ctx, remote.Command("tar", "-xf", "-", "-C", r.Directory+"/source"), reader, e.Log)
+	err := e.mutator().Run(ctx, remote.Command("tar", "-xf", "-", "-C", destination), reader, e.Log)
 	reader.CloseWithError(err)
 	archiveErr := <-done
 	if err != nil {
@@ -106,6 +123,31 @@ func (e *Engine) Transfer(ctx context.Context, r model.Release, source func(io.W
 	}
 	if archiveErr != nil {
 		return archiveErr
+	}
+	if e.BuildDirectory != "" {
+		// Record relative paths before publishing, so a failed transfer stays in
+		// the private attempt directory. A resumed build never overwrites source.
+		manifest := e.BuildDirectory + "/source.sha256"
+		published := r.Directory + "/.shipyard-source.sha256"
+		source := r.Directory + "/source"
+		inventory := `inventory() {
+			find . -type f -exec sha256sum {} + &&
+			find . -type l -exec sh -ec 'for file do
+				hash=$(readlink -z -- "$file" | sha256sum)
+				printf "%s L %s\n" "${hash%% *}" "$file"
+			done' sh {} +
+		}`
+		return e.command(ctx, "sh", "-c", "set -eu; umask 077; "+inventory+"; cd "+remote.Quote(destination)+
+			"; inventory > "+remote.Quote(manifest)+
+			"; "+remote.Command("sort", "-o", manifest, manifest)+
+			"; test ! -L "+remote.Quote(source)+"; if [ -d "+remote.Quote(source)+" ]; then "+
+			"cd "+remote.Quote(source)+"; inventory > "+remote.Quote(manifest+".existing")+
+			"; "+remote.Command("sort", "-o", manifest+".existing", manifest+".existing")+
+			"; "+remote.Command("cmp", "-s", manifest, manifest+".existing")+
+			" || { echo 'Existing source differs from the deployment snapshot' >&2; exit 1; }; "+
+			remote.Command("mv", "--", manifest, published)+
+			"; else "+remote.Command("mv", "--", manifest, published)+"; "+
+			remote.Command("mv", "-T", "--", destination, source)+"; fi")
 	}
 	// Record only transferred source files. Later cleanup preserves added/changed
 	// files and never traverses symlinks or erases a whole workspace directory.
@@ -124,7 +166,8 @@ func envFile(env map[string]string) []byte {
 	return []byte(b.String())
 }
 func (e *Engine) Build(ctx context.Context, r *model.Release, registries map[string]model.RegistryCredential) error {
-	defer e.cleanupTemporary(ctx, r.Directory+"/auth/config.json", r.Directory+"/build.env")
+	buildDir := e.buildDirectory(*r)
+	defer e.cleanupTemporary(ctx, buildDir+"/auth/config.json", buildDir+"/build.env")
 	base := r.Directory + "/source"
 	contextDir := base + "/" + r.App.Context
 	file := base + "/" + r.App.File
@@ -135,13 +178,13 @@ func (e *Engine) Build(ctx context.Context, r *model.Release, registries map[str
 	if err := e.Remote.Run(ctx, "set -eu; base="+remote.Quote(base)+"; for p in "+remote.Quote(contextDir)+" "+remote.Quote(buildPathToCheck(*r, base))+`; do case "$(realpath "$p")" in "$base"/*|"$base") ;; *) echo 'Build path escapes repository'; exit 1;; esac; done`, nil, e.Log); err != nil {
 		return err
 	}
-	if err := Write(ctx, e.Remote, r.Directory+"/build.env", envFile(r.Env)); err != nil {
+	if err := Write(ctx, e.mutator(), buildDir+"/build.env", envFile(r.Env)); err != nil {
 		return err
 	}
-	if err := e.command(ctx, "mkdir", "-p", r.Directory+"/auth"); err != nil {
+	if err := e.command(ctx, "mkdir", "-p", buildDir+"/auth"); err != nil {
 		return err
 	}
-	if err := e.command(ctx, "chmod", "700", r.Directory+"/auth"); err != nil {
+	if err := e.command(ctx, "chmod", "700", buildDir+"/auth"); err != nil {
 		return err
 	}
 	auths := map[string]any{}
@@ -149,15 +192,15 @@ func (e *Engine) Build(ctx context.Context, r *model.Release, registries map[str
 		auths[model.RegistryAuthKey(host)] = map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(credential.Username + ":" + credential.Password))}
 	}
 	b, _ := json.Marshal(map[string]any{"auths": auths})
-	if err := Write(ctx, e.Remote, r.Directory+"/auth/config.json", b); err != nil {
+	if err := Write(ctx, e.mutator(), buildDir+"/auth/config.json", b); err != nil {
 		return err
 	}
 	for name, value := range r.BuildSecrets {
 		if !model.ValidEnv(name) {
 			return errors.New("invalid build secret ID")
 		}
-		defer e.cleanupTemporary(ctx, r.Directory+"/secret-"+name)
-		if err := Write(ctx, e.Remote, r.Directory+"/secret-"+name, []byte(value)); err != nil {
+		defer e.cleanupTemporary(ctx, buildDir+"/secret-"+name)
+		if err := Write(ctx, e.mutator(), buildDir+"/secret-"+name, []byte(value)); err != nil {
 			return err
 		}
 	}
@@ -173,7 +216,7 @@ func (e *Engine) Build(ctx context.Context, r *model.Release, registries map[str
 			args = append(args, "--build-arg", k+"="+r.App.BuildArgs[k])
 		}
 		for k := range r.BuildSecrets {
-			args = append(args, "--secret", "id="+k+",src="+r.Directory+"/secret-"+k)
+			args = append(args, "--secret", "id="+k+",src="+buildDir+"/secret-"+k)
 		}
 		args = append(args, contextDir)
 		if err := e.command(ctx, args...); err != nil {
@@ -288,7 +331,7 @@ func (e *Engine) Build(ctx context.Context, r *model.Release, registries map[str
 				}
 				for k := range r.BuildSecrets {
 					id := "shipyard_build_" + k
-					rootSecrets[id] = map[string]any{"file": r.Directory + "/secret-" + k}
+					rootSecrets[id] = map[string]any{"file": buildDir + "/secret-" + k}
 					secretList = append(secretList, map[string]any{"source": id, "target": k})
 				}
 				if len(secretList) > 0 {
@@ -301,15 +344,17 @@ func (e *Engine) Build(ctx context.Context, r *model.Release, registries map[str
 			delete(service, "ports")
 		}
 		resolved, _ := json.Marshal(cfg)
-		if err = Write(ctx, e.Remote, r.Directory+"/build.json", resolved); err != nil {
+		buildFile := buildDir + "/build.json"
+		defer e.cleanupTemporary(ctx, buildFile)
+		if err = Write(ctx, e.mutator(), buildFile, resolved); err != nil {
 			return err
 		}
-		buildFlags := []string{"docker", "compose", "--ansi", "never", "--progress", "plain", "-p", Project(*r), "-f", r.Directory + "/build.json"}
+		buildFlags := []string{"docker", "compose", "--ansi", "never", "--progress", "plain", "-p", Project(*r), "--project-directory", r.Directory, "-f", buildFile}
 		if err = e.command(ctx, append(append(e.buildEnv(r), buildFlags...), "build", "--pull")...); err != nil {
 			return err
 		}
 		if len(pullServices) > 0 {
-			args := append(append([]string{"env", "DOCKER_CONFIG=" + r.Directory + "/auth"}, buildFlags...), "pull", "--ignore-buildable")
+			args := append(append([]string{"env", "DOCKER_CONFIG=" + buildDir + "/auth"}, buildFlags...), "pull", "--ignore-buildable")
 			if err = e.command(ctx, append(args, pullServices...)...); err != nil {
 				return err
 			}
@@ -341,7 +386,6 @@ func (e *Engine) Build(ctx context.Context, r *model.Release, registries map[str
 		}
 		resolved, _ = json.Marshal(cfg)
 		r.Compose = string(resolved)
-		_ = e.command(context.WithoutCancel(ctx), "rm", "-f", r.Directory+"/build.json")
 	}
 	var cfg map[string]any
 	if err := json.Unmarshal([]byte(r.Compose), &cfg); err != nil {
@@ -430,7 +474,7 @@ func (e *Engine) Start(ctx context.Context, r *model.Release) error {
 		s["labels"] = labels
 	}
 	runtime, _ := json.Marshal(config)
-	if err := Write(ctx, e.Remote, r.Directory+"/runtime.json", runtime); err != nil {
+	if err := Write(ctx, e.mutator(), r.Directory+"/runtime.json", runtime); err != nil {
 		return err
 	}
 	if err := e.command(ctx, "docker", "compose", "--ansi", "never", "--progress", "plain", "-p", Project(*r), "-f", r.Directory+"/runtime.json", "create", "--no-build", "--pull", "never", "--remove-orphans"); err != nil {
@@ -714,15 +758,15 @@ func (e *Engine) Remove(ctx context.Context, r model.Release, volumes bool) erro
 	return e.runComposeProgress(ctx, remote.Command("sh", "-c", script))
 }
 
-// Resource deletion must work even if a retained Compose file references host
-// files that no longer exist. Remove only objects labelled with this project;
-// do not remove named or anonymous volumes, external networks or other stacks.
+// RemoveProject removes only objects labelled with this Compose project.
+// The volume lifecycle is independent of project teardown.
 func (e *Engine) RemoveProject(ctx context.Context, r model.Release) error {
 	filter := remote.Quote("label=com.docker.compose.project=" + Project(r))
 	script := "set -eu; containers=$(docker ps -aq --filter " + filter + "); for id in $containers; do docker rm -f \"$id\"; done\n" +
 		"networks=$(docker network ls -q --filter " + filter + "); for id in $networks; do docker network rm \"$id\"; done"
-	return e.Remote.Run(ctx, remote.Command("sh", "-c", script), nil, e.Log)
+	return e.mutator().Run(ctx, remote.Command("sh", "-c", script), nil, e.Log)
 }
+
 func ValidatePreview(cfg map[string]any) error {
 	project, _ := cfg["name"].(string)
 	for _, kind := range []string{"volumes", "networks"} {

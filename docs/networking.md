@@ -8,6 +8,10 @@ Routes select a connected zone and optional subdomain/wildcard. The full hostnam
 
 In **DNS & domains → Team access**, a platform administrator can give a team **Whole zone** access or list specific hostnames such as `api.example.com` and `*.preview.example.com`. Wildcards cover subdomains at any depth and exclude the base hostname. Grants cover application routes and public PR previews. Raw DNS records and replacement of conflicting provider records require a platform administrator. Before removing coverage, remove affected routes and disable or reconfigure affected public previews.
 
+In **Servers → Ingress IPs**, register public IPv4 or IPv6 addresses assigned to the host and grant them to teams. A route selects one granted IP and publishes one matching A or AAAA record. Public previews use the IP selected in the application’s preview settings. Shipyard blocks removal and grant revocation while a route or preview still uses the address. Provider NAT mappings are outside this feature.
+
+After changing a route’s IP, clients may still connect to its previous address until cached DNS expires. If a conflicting record was managed outside Shipyard, a platform administrator can review and replace it from the route card.
+
 ## Readiness and preview routing
 
 Application creation does not require a generic application port. Optional HTTP readiness checks specify a service, container port and path in application settings, for both Git and Direct Compose. Every replica must pass; private services are probed without publishing a port. Container state, Docker health checks and routed-port checks still apply. The default deadline is 120 seconds (maximum 1800), with three-second network probes and a one-second retry interval. Legacy application/release port and path settings remain readable for rollback compatibility; editing replaces them with explicit checks.

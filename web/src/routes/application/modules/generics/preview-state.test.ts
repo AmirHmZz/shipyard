@@ -8,6 +8,7 @@ it("retains wildcard and zone drafts while toggling previews and private routing
     enabled: true,
     domain: "*.preview.example.test",
     zone: "zone",
+    ingressAddressId: "ingress",
   };
   const privateState = previewReducer(original, {
     type: "routing_changed",
@@ -20,6 +21,7 @@ it("retains wildcard and zone drafts while toggling previews and private routing
   expect(disabled).toMatchObject({
     domain: original.domain,
     zone: "zone",
+    ingressAddressId: "ingress",
     enabled: false,
     routingDraft: { mode: "private" },
   });

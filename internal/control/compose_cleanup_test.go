@@ -34,7 +34,22 @@ func TestStaleComposeSettingsPreservesDeclaredProfileServices(t *testing.T) {
 	}
 }
 
-func TestComposeCleanupPersistsBeforeBuildAndFencesChanges(t *testing.T) {
+func activateComposeCleanupTestRelease(t *testing.T, c *Controller, r *model.Release) {
+	t.Helper()
+	ctx := context.Background()
+	r.DeploymentID = r.ID
+	if _, err := c.Store.Pool.Exec(ctx, "INSERT INTO deployments(id,app_id,snapshot) VALUES($1,$2,''::bytea)", r.ID, r.AppID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.SaveRelease(ctx, *r); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.Activate(ctx, *r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestComposeCleanupWaitsForActivationAndFencesChanges(t *testing.T) {
 	c := testController(t)
 	ctx := context.Background()
 	app := resource(t, c, "application", "", "", model.App{Engine: "compose", Networking: map[string]model.ServiceNetworking{"old": {Hostname: "old"}}}, nil)
@@ -43,25 +58,40 @@ func TestComposeCleanupPersistsBeforeBuildAndFencesChanges(t *testing.T) {
 		return model.Release{ID: uuid.NewString(), AppID: app.ID, App: spec}
 	}
 	r := newRelease()
-	log := &deploymentLog{write: func(string) {}}
 	cfg := map[string]any{"services": map[string]any{"new": map[string]any{}}}
-	if err := c.cleanupComposeServices(ctx, &r, app.Version, cfg, log); err != nil {
+	if err := c.stageComposeCleanup(ctx, &r, app.Version, cfg); err != nil {
 		t.Fatal(err)
 	}
 	saved, _ := c.Store.Resource(ctx, app.ID)
 	spec, _ := model.Decode[model.App](saved)
-	if len(spec.Networking) != 0 || saved.Version != app.Version+1 {
-		t.Fatal("cleanup did not persist before building", saved)
+	if len(spec.Networking) != 1 || saved.Version != app.Version || len(r.App.Networking) != 0 {
+		t.Fatal("preparation changed saved settings or kept obsolete candidate settings", saved)
 	}
-	// Retry the same immutable queued snapshot after an interrupted build.
 	retry := newRelease()
 	retry.ID = r.ID
-	if err := c.cleanupComposeServices(ctx, &retry, app.Version, cfg, log); err != nil {
-		t.Fatal("retry failed", err)
+	if err := c.stageComposeCleanup(ctx, &retry, app.Version, cfg); err != nil {
+		t.Fatal("retry failed to stage cleanup", err)
+	}
+	activateComposeCleanupTestRelease(t, c, &retry)
+	if err := c.applyComposeCleanup(ctx, retry.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ = c.Store.Resource(ctx, app.ID)
+	spec, _ = model.Decode[model.App](saved)
+	if len(spec.Networking) != 0 || saved.Version != app.Version+1 {
+		t.Fatal("activation did not retire stale settings", saved)
 	}
 	stale := newRelease()
-	if err := c.cleanupComposeServices(ctx, &stale, app.Version, cfg, log); err == nil || !strings.Contains(err.Error(), "changed") {
-		t.Fatal("stale queue snapshot accepted", err)
+	if err := c.stageComposeCleanup(ctx, &stale, app.Version, cfg); err != nil {
+		t.Fatal(err)
+	}
+	activateComposeCleanupTestRelease(t, c, &stale)
+	if err := c.applyComposeCleanup(ctx, stale.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ = c.Store.Resource(ctx, app.ID)
+	if saved.Version != app.Version+1 {
+		t.Fatal("stale cleanup changed newer configuration")
 	}
 	// Cleanup never touches shared networks or lease settings of live containers.
 }
@@ -78,7 +108,11 @@ func TestComposeCleanupDNSFailureRetainsConfiguration(t *testing.T) {
 	}
 	spec, _ := model.Decode[model.App](app)
 	r := model.Release{ID: uuid.NewString(), AppID: app.ID, App: spec, Routes: []model.Resource{route}}
-	err = c.cleanupComposeServices(ctx, &r, app.Version, map[string]any{"services": map[string]any{"new": map[string]any{}}}, &deploymentLog{write: func(string) {}})
+	if err = c.stageComposeCleanup(ctx, &r, app.Version, map[string]any{"services": map[string]any{"new": map[string]any{}}}); err != nil {
+		t.Fatal(err)
+	}
+	activateComposeCleanupTestRelease(t, c, &r)
+	err = c.applyComposeCleanup(ctx, r.ID)
 	if err == nil {
 		t.Fatal("DNS ownership failure was ignored")
 	}
@@ -116,7 +150,11 @@ func TestComposeCleanupDomainCommitSurvivesProxyFailureAndRecovery(t *testing.T)
 	id := uuid.NewString()
 	r := makeRelease(id)
 	cfg := map[string]any{"services": map[string]any{"new": map[string]any{}}}
-	err := c.cleanupComposeServices(ctx, &r, app.Version, cfg, &deploymentLog{write: func(string) {}})
+	if err := c.stageComposeCleanup(ctx, &r, app.Version, cfg); err != nil {
+		t.Fatal(err)
+	}
+	activateComposeCleanupTestRelease(t, c, &r)
+	err := c.applyComposeCleanup(ctx, id)
 	if err == nil || !strings.Contains(err.Error(), "proxy unavailable") {
 		t.Fatal(err)
 	}
@@ -134,8 +172,7 @@ func TestComposeCleanupDomainCommitSurvivesProxyFailureAndRecovery(t *testing.T)
 	if err = c.Store.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM settings WHERE key=$1)", leaseKey).Scan(&leaseExists); err != nil || !leaseExists {
 		t.Fatal("live address released", err)
 	}
-	retry := makeRelease(id)
-	if err = c.cleanupComposeServices(ctx, &retry, app.Version, cfg, &deploymentLog{write: func(string) {}}); err == nil || !strings.Contains(err.Error(), "proxy unavailable") {
+	if err = c.applyComposeCleanup(ctx, id); err == nil || !strings.Contains(err.Error(), "proxy unavailable") {
 		t.Fatal("retry failed before proxy reconciliation", err)
 	}
 	recovery := makeRelease(uuid.NewString())

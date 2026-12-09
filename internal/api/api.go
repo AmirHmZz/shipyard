@@ -156,6 +156,10 @@ func (a *API) Router() http.Handler {
 			r.Post("/servers/fingerprint", a.fingerprint)
 			r.Post("/servers/{id}/provision", a.provision)
 			r.Post("/servers/{id}/test", a.testServer)
+			r.Get("/servers/{id}/ingress-addresses", a.serverIngress)
+			r.Post("/servers/{id}/ingress-addresses", a.serverIngress)
+			r.Post("/servers/{id}/ingress-addresses/retry", a.retryServerIngress)
+			r.Get("/teams/{id}/ingress-addresses", a.teamIngress)
 			r.Post("/servers/{id}/deletion-plan", a.serverDeletionPlan)
 			r.Delete("/servers/{id}", a.serverDeletionExecute)
 			r.Get("/servers/{id}/deletion", a.serverDeletionStatus)
@@ -698,6 +702,13 @@ func (a *API) saveResource(w http.ResponseWriter, r *http.Request) {
 	if creating && in.Kind == "team" {
 		_, _ = a.Store.Pool.Exec(r.Context(), "INSERT INTO team_members(team_id,user_id,role) VALUES($1,$2,'owner')", v.ID, user(r).ID)
 	}
+	if v.Kind == "server" {
+		if creating {
+			_ = a.Control.DiscoverServerIngress(r.Context(), v.ID)
+		} else {
+			_ = a.Store.QueueIngressMigration(r.Context(), v.ID)
+		}
+	}
 	if v.Kind == "application" {
 		spec, _ := model.Decode[model.App](v)
 		if !spec.Previews {
@@ -730,7 +741,14 @@ func (a *API) saveResource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		spec, _ := model.Decode[model.Route](v)
-		if spec.ZoneID != "" {
+		ingress, err := a.Store.IngressState(r.Context(), application.ServerID)
+		if err != nil {
+			a.err(w, err)
+			return
+		}
+		if ingress.Mode == "active" {
+			// The domain job was saved in the resource transaction.
+		} else if spec.ZoneID != "" {
 			_ = a.Store.Enqueue(r.Context(), "domain", v.ID, uuid.NewString(), nil)
 		} else {
 			_, _ = a.Store.Pool.Exec(r.Context(), "INSERT INTO domain_state(route_id,domain,dns_state,propagation_state,certificate_state) VALUES($1,$2,'unmanaged','unmanaged','off') ON CONFLICT(route_id) DO NOTHING", v.ID, spec.Domain)
@@ -749,6 +767,15 @@ func (a *API) deleteResource(w http.ResponseWriter, r *http.Request) {
 	}
 	if protectedResource(v.ID) {
 		fail(w, 403, "Shipyard infrastructure cannot be deleted here")
+		return
+	}
+	if v.Kind == "ingress-address" {
+		if e := a.Control.DeleteIngressAddress(r.Context(), v); e != nil {
+			a.err(w, e)
+			return
+		}
+		_ = a.Store.Audit(r.Context(), user(r).ID, "resource.deleted", v.ID, "", nil)
+		respond(w, 200, map[string]bool{"ok": true})
 		return
 	}
 	if v.Kind == "server" {
@@ -873,8 +900,8 @@ func (a *API) grant(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if v.Kind != "server" && v.Kind != "git" && v.Kind != "zone" && v.Kind != "network" && v.Kind != "registry" {
-		fail(w, 400, "Only servers, Git connections, registries, networks and zones can be granted")
+	if v.Kind != "server" && v.Kind != "git" && v.Kind != "zone" && v.Kind != "network" && v.Kind != "registry" && v.Kind != "ingress-address" {
+		fail(w, 400, "This resource cannot be granted")
 		return
 	}
 	if v.Kind == "git" && v.TeamID != "" {
@@ -907,6 +934,8 @@ func (a *API) grant(w http.ResponseWriter, r *http.Request) {
 	}
 	if v.Kind == "registry" {
 		e = a.Store.GrantRegistry(r.Context(), v.ID, in.TeamID, in.Granted)
+	} else if v.Kind == "ingress-address" {
+		e = a.Store.ChangeIngressGrant(r.Context(), v.ID, in.TeamID, in.Granted)
 	} else if in.Granted {
 		_, e = a.Store.Pool.Exec(r.Context(), "INSERT INTO resource_grants(resource_id,team_id) VALUES($1,$2) ON CONFLICT DO NOTHING", v.ID, in.TeamID)
 	} else {
@@ -1008,6 +1037,7 @@ func (a *API) testServer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, map[string]string{"dockerVersion": out, "connection": "local"})
+		_ = a.Control.DiscoverServerIngress(r.Context(), v.ID)
 		return
 	}
 	spec, e := model.Decode[model.Server](v)
@@ -1032,6 +1062,7 @@ func (a *API) testServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, map[string]string{"dockerVersion": out, "status": "connected"})
+	_ = a.Control.DiscoverServerIngress(r.Context(), v.ID)
 }
 func (a *API) serverStatus(w http.ResponseWriter, r *http.Request) {
 	v, ok := a.get(w, r, false)

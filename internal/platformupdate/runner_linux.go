@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"shipyard/internal/backup"
 	"shipyard/internal/db"
+	"shipyard/internal/model"
 	"shipyard/internal/proxy"
 	"shipyard/internal/release"
 
@@ -554,6 +555,22 @@ func (r *Runner) verify(ctx context.Context, i release.Installation) error {
 			return e
 		}
 	}
+	ingress, e := r.Store.IngressState(ctx, "shipyard-local")
+	if e != nil {
+		return e
+	}
+	var dashboardAddresses []string
+	if ingress.Mode == "active" {
+		var host model.Server
+		if e = r.Store.Pool.QueryRow(ctx, "SELECT data FROM resources WHERE id='shipyard-local'").Scan(&host); e != nil {
+			return e
+		}
+		address := proxy.DashboardAddress(host)
+		if address == "" {
+			return errors.New("dashboard public ingress IP is missing")
+		}
+		dashboardAddresses = []string{address}
+	}
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
 		ready := true
@@ -607,7 +624,7 @@ func (r *Runner) verify(ctx context.Context, i release.Installation) error {
 				if access.ActiveDomain != "" {
 					tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 						var last error
-						for _, address := range proxy.HTTPSProbeAddresses(settings.Bindings) {
+						for _, address := range proxy.HTTPSProbeAddresses(settings.Bindings, dashboardAddresses...) {
 							conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", address)
 							if e == nil {
 								return conn, nil

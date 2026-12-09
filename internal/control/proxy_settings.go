@@ -102,6 +102,36 @@ func (c *Controller) proxyFrontends(ctx context.Context, server string, bindings
 		return nil, err
 	}
 	frontends := []ProxyFrontend{{ID: "web", Name: "Web", Protocol: "HTTP / HTTPS / gRPC", Ports: []int{80, 443}}}
+	ingress, err := c.Store.IngressState(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	addressesByID := map[string]string{}
+	if ingress.Mode == "active" {
+		frontends = []ProxyFrontend{}
+		addresses, err := c.Store.Children(ctx, server, "ingress-address")
+		if err != nil {
+			return nil, err
+		}
+		dashboard := ""
+		if server == LocalServerID && c.Local != nil {
+			dashboard = proxy.DashboardAddress(spec)
+		}
+		for _, addr := range addresses {
+			info, err := model.Decode[model.IngressAddress](addr)
+			if err != nil {
+				return nil, err
+			}
+			addressesByID[addr.ID] = info.Address
+			frontends = append(frontends, webProxyFrontend(addr.ID, info.Address))
+			if dashboard == info.Address {
+				dashboard = ""
+			}
+		}
+		if dashboard != "" {
+			frontends = append(frontends, webProxyFrontend(DashboardID, dashboard))
+		}
+	}
 	resources, err := c.Store.Resources(ctx, "")
 	if err != nil {
 		return nil, err
@@ -129,8 +159,18 @@ func (c *Controller) proxyFrontends(ctx context.Context, server string, bindings
 			return nil, err
 		}
 		if route.Protocol == "tcp" {
-			frontends = append(frontends, ProxyFrontend{ID: r.ID, Name: r.Name, Protocol: "TCP", ApplicationID: app.ID, ApplicationName: app.Name, Ports: []int{route.ListenPort}})
+			f := ProxyFrontend{ID: r.ID, Name: r.Name, Protocol: "TCP", ApplicationID: app.ID, ApplicationName: app.Name, Ports: []int{route.ListenPort}}
+			if ingress.Mode == "active" {
+				f.Addresses, f.DefaultAddresses = []string{}, []string{}
+				if address := addressesByID[route.IngressAddressID]; address != "" {
+					f.Addresses = append(f.Addresses, address)
+				}
+			}
+			frontends = append(frontends, f)
 		}
+	}
+	if ingress.Mode == "active" {
+		return frontends, nil
 	}
 	for i := range frontends {
 		frontends[i].DefaultAddresses = proxy.DefaultAddresses(spec.IPv6 != "")
@@ -142,6 +182,11 @@ func (c *Controller) proxyFrontends(ctx context.Context, server string, bindings
 		frontends[i].UseDefaults = !exists
 	}
 	return frontends, nil
+}
+
+func webProxyFrontend(id, address string) ProxyFrontend {
+	return ProxyFrontend{ID: id, Name: address, Protocol: "HTTP / HTTPS / gRPC", Ports: []int{80, 443},
+		Addresses: []string{address}, DefaultAddresses: []string{}}
 }
 
 func (c *Controller) validateProxyBindings(ctx context.Context, server string, input proxy.Bindings) (proxy.Bindings, error) {
@@ -194,6 +239,13 @@ func (c *Controller) QueueProxySettings(ctx context.Context, server, actor strin
 	if err = c.mutableResource(ctx, server); err != nil {
 		return "", err
 	}
+	ingress, err := c.Store.IngressState(ctx, server)
+	if err != nil {
+		return "", err
+	}
+	if ingress.Mode != "" {
+		return "", fmt.Errorf("%w: configure listeners with the server's ingress IPs", ErrInvalidProxyBindings)
+	}
 	state, err := c.proxySettings(ctx, server)
 	if err != nil {
 		return "", err
@@ -233,6 +285,11 @@ func (c *Controller) applyProxySettingsWith(ctx context.Context, job model.Job, 
 	defer unlock()
 	if err = c.mutableResource(ctx, job.ResourceID); err != nil {
 		return err
+	}
+	if ingress, err := c.Store.IngressState(ctx, job.ResourceID); err != nil {
+		return err
+	} else if ingress.Mode != "" {
+		return fmt.Errorf("%w: configure listeners with the server's ingress IPs", ErrInvalidProxyBindings)
 	}
 	var input proxySettingsJob
 	if err = json.Unmarshal(job.Payload, &input); err != nil {
@@ -286,6 +343,9 @@ func (c *Controller) PruneProxySettings(ctx context.Context, server string) erro
 	state, err := c.proxySettings(ctx, server)
 	if err != nil {
 		return err
+	}
+	if len(state.Bindings) == 0 {
+		return nil
 	}
 	frontends, err := c.proxyFrontends(ctx, server, state.Bindings)
 	if err != nil {

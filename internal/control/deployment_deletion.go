@@ -5,15 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"shipyard/internal/db"
-	"shipyard/internal/deploy"
-	"shipyard/internal/model"
-	"shipyard/internal/remote"
 )
 
 var ErrDeploymentProtected = errors.New("deployment cannot be deleted")
@@ -141,123 +137,12 @@ func (c *Controller) deleteDeployment(ctx context.Context, id string) (result er
 	if protected {
 		return ErrDeploymentProtected
 	}
-	r, err := c.Store.Release(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if err = c.Store.Pool.QueryRow(ctx, "SELECT snapshot FROM deployments WHERE id=$1", id).Scan(&raw); err != nil {
-			return err
-		}
-		plain, e := c.Store.Vault.Open(raw, "deployment:"+id)
-		if e != nil {
-			return e
-		}
-		var snap DeploymentSnapshot
-		if err = json.Unmarshal(plain, &snap); err != nil {
-			return err
-		}
-		r = model.Release{ID: id, AppID: d.AppID, ServerID: snap.App.ServerID, App: snap.App, Directory: remote.Root + "/releases/" + id}
-	} else if err != nil {
-		return err
-	}
-	if _, err = uuid.Parse(id); err != nil || r.Directory != remote.Root+"/releases/"+id {
-		return errors.New("invalid managed release directory")
-	}
-	client, _, err := c.connect(ctx, r.ServerID)
+	r, err := c.releaseForCleanup(ctx, id, d.AppID)
 	if err != nil {
 		return err
 	}
-	defer client.Close()
-	if err = c.recordApplicationVolumes(ctx, client, r); err != nil {
+	if err = c.cleanupReleaseArtifacts(ctx, r, retireRelease); err != nil {
 		return err
-	}
-	containers, err := inspectDeletionObjects[deletionContainer](ctx, client, "container")
-	if err != nil {
-		return err
-	}
-	for _, item := range containers {
-		labels := item.Config.Labels
-		if labels["shipyard.release"] != id {
-			continue
-		}
-		if labels["shipyard.app"] != r.AppID || labels["com.docker.compose.project"] != deploy.Project(r) || labels["shipyard.role"] != "" {
-			return errors.New("deployment container ownership changed")
-		}
-		if _, err = deploy.Output(ctx, client, "docker", "rm", "-f", item.ID); err != nil {
-			return err
-		}
-	}
-	// Compose projects span releases. Never use compose down/RemoveProject here.
-	if r.App.Engine == "dockerfile" {
-		networks, e := networkInventory(ctx, client)
-		if e != nil {
-			return e
-		}
-		for _, n := range networks {
-			if n.Labels["com.docker.compose.project"] == deploy.Project(r) && len(n.Containers) == 0 {
-				if _, err = deploy.Output(ctx, client, "docker", "network", "rm", n.ID); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	// Remove only release-specific tags; never force-remove shared image IDs.
-	images, err := deploy.Output(ctx, client, "docker", "image", "ls", "--format", "{{json .}}")
-	if err != nil {
-		return err
-	}
-	for _, line := range strings.Split(images, "\n") {
-		if line == "" {
-			continue
-		}
-		var image struct{ Repository, Tag string }
-		if err = json.Unmarshal([]byte(line), &image); err != nil {
-			return err
-		}
-		if image.Tag == id && (image.Repository == "shipyard/"+r.AppID || strings.HasPrefix(image.Repository, "shipyard/"+r.AppID+"-")) {
-			if _, err = deploy.Output(ctx, client, "docker", "image", "rm", image.Repository+":"+id); err != nil {
-				return err
-			}
-		}
-	}
-	rows, err := c.Store.Pool.Query(ctx, "SELECT id FROM releases WHERE id<>$1", id)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var other string
-		if err = rows.Scan(&other); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, other)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	referenced := false
-	for _, item := range containers {
-		for _, mount := range item.Mounts {
-			if mount.Type == "bind" && (mount.Source == r.Directory || strings.HasPrefix(mount.Source, r.Directory+"/")) && item.Config.Labels["shipyard.release"] != id {
-				referenced = true
-			}
-		}
-	}
-	for _, other := range ids {
-		kept, e := c.Store.Release(ctx, other)
-		if e != nil {
-			return e
-		}
-		if kept.ServerID == r.ServerID && strings.Contains(kept.Compose, r.Directory+"/") {
-			referenced = true
-			break
-		}
-	}
-	if !referenced {
-		if _, err = deploy.Output(ctx, client, "rm", "-rf", "--", r.Directory); err != nil {
-			return err
-		}
 	}
 	tx, err := c.Store.Pool.Begin(ctx)
 	if err != nil {
@@ -267,7 +152,7 @@ func (c *Controller) deleteDeployment(ctx context.Context, id string) (result er
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('resource-tree',0))"); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "DELETE FROM settings WHERE key=ANY($1) OR (starts_with(key,'network-lease:') AND value->>'release'=$2)", []string{deploymentDeletionKey(id), freshDeploymentKey(id)}, id); err != nil {
+	if _, err = tx.Exec(ctx, "DELETE FROM settings WHERE key=ANY($1) OR (starts_with(key,'network-lease:') AND value->>'release'=$2)", []string{deploymentDeletionKey(id), freshDeploymentKey(id), "compose-cleanup:" + id}, id); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "UPDATE jobs SET state='done',lease_until=NULL WHERE kind IN ('drain','deploy') AND (payload->>'releaseId'=$1 OR payload->>'deploymentId'=$1)", id); err != nil {
@@ -277,6 +162,11 @@ func (c *Controller) deleteDeployment(ctx context.Context, id string) (result er
 		return err
 	}
 	if _, err = tx.Exec(ctx, "DELETE FROM deployments WHERE id=$1", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM settings WHERE key=$1 AND NOT (value ? 'attempts')
+		AND value->>'workspace' IS DISTINCT FROM 'true' AND value->>'legacyBuild' IS DISTINCT FROM 'true'
+		AND value->>'review' IS DISTINCT FROM 'true'`, artifactKey(id)); err != nil {
 		return err
 	}
 	detail, _ := json.Marshal(map[string]string{"deploymentId": id})

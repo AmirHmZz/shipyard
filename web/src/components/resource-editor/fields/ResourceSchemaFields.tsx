@@ -1,3 +1,4 @@
+import { IngressAddressField } from "@/components/IngressAddressField";
 import { useResourceForm } from "@/components/resource-forms/controller";
 import { fields } from "@/lib/resource-form-definitions";
 import { previewRoutingDraftSchema } from "@/lib/schemas/application";
@@ -18,12 +19,20 @@ export function ResourceSchemaFields({
   branches,
 }: ResourceSchemaFieldsProps) {
   const {
-    state: { data },
+    state: { data, project },
+    handlers: { update },
   } = useResourceForm();
   const admin = useAdmin();
   const messenger = data.provider === "telegram" || data.provider === "bale";
   const preview = previewRoutingDraftSchema.safeParse(data.previewRouting);
   const privatePreview = preview.success && preview.data.mode === "private";
+  const team =
+    existing?.teamId ??
+    resources.find((item) => item.id === project)?.teamId ??
+    "";
+  function changePreviewIngress(value: string) {
+    update("previewIngressAddressId", value);
+  }
   return (
     <>
       {(fields[kind] || [])
@@ -156,6 +165,19 @@ export function ResourceSchemaFields({
             f={f}
           />
         ))}
+      {kind === "application" &&
+        data.previews &&
+        !privatePreview &&
+        data.workload !== "job" &&
+        data.source !== "compose" && (
+          <IngressAddressField
+            teamId={team}
+            serverId={String(data.serverId || "")}
+            value={String(data.previewIngressAddressId || "")}
+            label="Preview ingress IP"
+            onValueChange={changePreviewIngress}
+          />
+        )}
     </>
   );
 }

@@ -21,6 +21,8 @@ for attempt in $(seq 1 90); do
   sleep 1
 done
 test "$ready" = true
+docker exec "$fixture" ip address add 192.0.2.10/32 dev eth0
+docker exec "$fixture" ip address add 192.0.2.11/32 dev eth0
 docker save shipyard:native-check shipyard:native-next shipyard-executor:native-check shipyard-executor:native-next shipyard-updates:native-check shipyard-runner:native-check postgres:18-alpine haproxy:3.4-alpine busybox:1.37.0 | docker exec -i "$fixture" docker load
 docker exec "$fixture" docker network create native-control >/dev/null
 docker exec "$fixture" docker run -d --name native-postgres --network native-control -e POSTGRES_USER=shipyard -e POSTGRES_PASSWORD=shipyard -e POSTGRES_DB=shipyard postgres:18-alpine >/dev/null

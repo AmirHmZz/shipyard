@@ -8,6 +8,7 @@ import type { useConfigurationPage } from "../hooks";
 
 import { GitConnection } from "./GitConnection";
 import { HAProxySettings } from "./HAProxySettings";
+import { IngressSettings } from "./IngressSettings";
 import { ZoneGrants } from "./ZoneGrants";
 
 export type ConfigurationContentProps = {
@@ -27,6 +28,17 @@ export function ConfigurationContent({
   } = controller.derived;
   const { close, saved, handleOpenChange, manualCredentials } =
     controller.handlers;
+  if (kind === "ingress") {
+    if (!admin || resource?.kind !== "server")
+      return (
+        <p>
+          Platform administrator access is required to configure ingress IPs.
+        </p>
+      );
+    return (
+      <IngressSettings server={resource} onOpenChange={handleOpenChange} />
+    );
+  }
   if (kind === "haproxy" && resource)
     return (
       <HAProxySettings

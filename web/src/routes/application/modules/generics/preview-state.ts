@@ -8,18 +8,21 @@ export type PreviewState = {
   enabled: boolean;
   domain: string;
   zone: string;
+  ingressAddressId: string;
 };
 export type PreviewAction =
   | { type: "routing_changed"; value: PreviewRouting }
   | { type: "enabled_changed"; value: boolean }
   | { type: "domain_changed"; value: string }
-  | { type: "zone_changed"; value: string };
+  | { type: "zone_changed"; value: string }
+  | { type: "ingress_changed"; value: string };
 export function initialPreviewState(app: Resource): PreviewState {
   return {
     routingDraft: null,
     enabled: !!app.data.previews,
     domain: text(app.data, "previewDomain"),
     zone: text(app.data, "previewZoneId"),
+    ingressAddressId: text(app.data, "previewIngressAddressId"),
   };
 }
 export function previewReducer(
@@ -35,5 +38,7 @@ export function previewReducer(
       return { ...state, domain: action.value };
     case "zone_changed":
       return { ...state, zone: action.value };
+    case "ingress_changed":
+      return { ...state, ingressAddressId: action.value };
   }
 }
