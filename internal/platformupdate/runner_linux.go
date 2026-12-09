@@ -542,37 +542,39 @@ func (r *Runner) verify(ctx context.Context, i release.Installation) error {
 	if r.Verify != nil {
 		return r.Verify(ctx, i)
 	}
-	var rawBindings []byte
-	var settings struct {
-		Bindings proxy.Bindings `json:"bindings"`
-	}
-	e := r.Store.Pool.QueryRow(ctx, "SELECT value FROM settings WHERE key='haproxy:shipyard-local'").Scan(&rawBindings)
-	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
-		return e
-	}
-	if e == nil {
-		if e = json.Unmarshal(rawBindings, &settings); e != nil {
-			return e
-		}
-	}
-	ingress, e := r.Store.IngressState(ctx, "shipyard-local")
-	if e != nil {
-		return e
-	}
-	var dashboardAddresses []string
-	if ingress.Mode == "active" {
-		var host model.Server
-		if e = r.Store.Pool.QueryRow(ctx, "SELECT data FROM resources WHERE id='shipyard-local'").Scan(&host); e != nil {
-			return e
-		}
-		address := proxy.DashboardAddress(host)
-		if address == "" {
-			return errors.New("dashboard public ingress IP is missing")
-		}
-		dashboardAddresses = []string{address}
-	}
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
+		// Startup may create the local server and activate its ingress after the
+		// first probe. Refresh these settings along with the other readiness state.
+		var rawBindings []byte
+		var settings struct {
+			Bindings proxy.Bindings `json:"bindings"`
+		}
+		e := r.Store.Pool.QueryRow(ctx, "SELECT value FROM settings WHERE key='haproxy:shipyard-local'").Scan(&rawBindings)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return e
+		}
+		if e == nil {
+			if e = json.Unmarshal(rawBindings, &settings); e != nil {
+				return e
+			}
+		}
+		ingress, e := r.Store.IngressState(ctx, "shipyard-local")
+		if e != nil {
+			return e
+		}
+		var dashboardAddresses []string
+		if ingress.Mode == "active" {
+			var host model.Server
+			if e = r.Store.Pool.QueryRow(ctx, "SELECT data FROM resources WHERE id='shipyard-local'").Scan(&host); e != nil {
+				return e
+			}
+			address := proxy.DashboardAddress(host)
+			if address == "" {
+				return errors.New("dashboard public ingress IP is missing")
+			}
+			dashboardAddresses = []string{address}
+		}
 		ready := true
 		for _, name := range []string{i.ControlContainer, i.ExecutorContainer} {
 			raw, e := r.Command(ctx, "docker", "exec", name, func() string {

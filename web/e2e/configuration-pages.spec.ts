@@ -62,6 +62,10 @@ async function mock(page: Page, admin = true) {
       return route.fulfill({ json: buildInfoFixture });
     if (path.endsWith("/telemetry"))
       return route.fulfill({ json: { dsn: "" } });
+    if (path === "/api/v1/teams/team/ingress-addresses")
+      return route.fulfill({
+        json: [{ id: "ingress", serverId: "server", address: "192.0.2.10" }],
+      });
     if (path.endsWith("/auth/me"))
       return route.fulfill({
         json: {
@@ -213,7 +217,7 @@ async function mock(page: Page, admin = true) {
               useDefaults: true,
             },
           ],
-          image: "haproxy:3.4-alpine",
+          image: "haproxy:3.5-alpine",
         },
       });
     throw new Error(`Unexpected ${req.method()} ${path}`);
@@ -364,6 +368,8 @@ test("routes select zones and Compose services and only offer secure protocols",
   await page.getByRole("combobox", { name: "Select Compose service" }).click();
   await page.getByRole("option", { name: "web", exact: true }).click();
   await page.getByLabel("Container port", { exact: true }).fill("8080");
+  await page.getByRole("combobox", { name: "Ingress IP", exact: true }).click();
+  await page.getByRole("option", { name: "192.0.2.10", exact: true }).click();
   await page.getByRole("combobox", { name: "Select Protocol" }).click();
   await expect(
     page.getByRole("option", { name: "HTTPS", exact: true }),
@@ -412,6 +418,8 @@ test("HTTPS route rate limits validate, save, and can be removed", async ({
   await page.getByLabel("Container port", { exact: true }).fill("8080");
 
   const add = page.getByRole("button", { name: "Add rate limit" });
+  await page.getByRole("combobox", { name: "Ingress IP", exact: true }).click();
+  await page.getByRole("option", { name: "192.0.2.10", exact: true }).click();
   const paths = page.getByLabel("Path", { exact: true });
   const save = page.getByRole("button", { name: "Save route" });
   const remove = page.getByRole("button", { name: "Remove rule" });
@@ -538,6 +546,10 @@ test("application preview settings have deep links and retain wildcard settings 
     .getByRole("option", { name: "Explicit service and port", exact: true })
     .click();
   await page.getByLabel("Preview port", { exact: true }).fill("8080");
+  await page
+    .getByRole("combobox", { name: "Preview ingress IP", exact: true })
+    .click();
+  await page.getByRole("option", { name: "192.0.2.10", exact: true }).click();
   await page.getByRole("combobox", { name: "Preview connected zone" }).click();
   await expect(page.getByRole("option", { name: "other.example" })).toHaveCount(
     0,

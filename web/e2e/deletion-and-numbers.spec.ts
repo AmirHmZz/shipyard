@@ -45,6 +45,10 @@ async function setup(page: Page, writable = true) {
       return route.fulfill({ json: buildInfoFixture });
     if (path.endsWith("/telemetry"))
       return route.fulfill({ json: { dsn: "" } });
+    if (path === "/api/v1/teams/team/ingress-addresses")
+      return route.fulfill({
+        json: [{ id: "ingress", serverId: "server", address: "192.0.2.10" }],
+      });
     if (path.endsWith("/auth/me"))
       return route.fulfill({
         json: {
@@ -238,6 +242,8 @@ test("container ports use themed steppers and preserve typing, keyboard steps an
   await page.getByRole("combobox", { name: "Select connected zone" }).click();
   await page.getByRole("option", { name: "example.com", exact: true }).click();
   await dialog.getByLabel("Subdomain", { exact: true }).fill("app");
+  await page.getByRole("combobox", { name: "Ingress IP", exact: true }).click();
+  await page.getByRole("option", { name: "192.0.2.10", exact: true }).click();
   await port.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("number-controls-light.png") });
   await dialog.getByRole("button", { name: "Save route" }).click();
