@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const Image = "haproxy:3.4-alpine"
+const Image = "haproxy:3.5-alpine"
 
 // Bindings contains explicit overrides only. Missing frontends inherit defaults.
 type Bindings map[string][]string

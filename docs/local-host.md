@@ -1,6 +1,6 @@
 # Native Linux installation
 
-Shipyard deploys to its own rootful Docker Engine without SSH credentials. The release installer brings up PostgreSQL, the control plane, its protected executor and HAProxy 3.4. The dashboard becomes available only after obtaining a valid HTTPS certificate. There is no native HTTP setup listener or published backend/database port.
+Shipyard deploys to its own rootful Docker Engine without SSH credentials. The release installer brings up PostgreSQL, the control plane, its protected executor and HAProxy 3.5. The dashboard becomes available only after obtaining a valid HTTPS certificate. There is no native HTTP setup listener or published backend/database port.
 
 ## Requirements
 

@@ -28,7 +28,7 @@ Application deployment/container logs no longer substitute configuration values 
 
 ## Networks
 
-HAProxy remains `haproxy:3.4-alpine` with `--network=host`. Each application with routes or explicit HTTP readiness checks receives its own managed bridge. Routed services and services with HTTP readiness checks join it; readiness-only services do not receive public routes. Each release/container, including Compose replicas, gets a distinct reserved address before startup. HAProxy uses the verified address and container port, preserving replacement/readiness/switch/drain for eligible Dockerfile applications.
+HAProxy uses `haproxy:3.5-alpine` with `--network=host`. Each application with routes or explicit HTTP readiness checks receives its own managed bridge. Routed services and services with HTTP readiness checks join it; readiness-only services do not receive public routes. Each release/container, including Compose replicas, gets a distinct reserved address before startup. HAProxy uses the verified address and container port, preserving replacement/readiness/switch/drain for eligible Dockerfile applications.
 
 Administrators create or register bridges under **Networks**, then grant them to teams. External bridges remain owned by their original operator; unregistering never deletes them from Docker. Managed networks cannot be deleted while attached, desired by an application, or referenced by retained releases. Failed jobs preserve resources and diagnostics; retrying deletion reruns ownership checks.
 
@@ -39,6 +39,18 @@ In native Linux installations, administrators can use **Networks → Attach Ship
 Compose `ports` declarations are removed from effective deployment configuration, leaving saved YAML untouched. A notice identifies affected services in the dashboard and logs. `expose` remains. Host/shared network modes are rejected. Only platform administrators can configure explicit **Published ports** exceptions per application/service. These settings cannot be supplied through ordinary Compose edits or operator resource writes. Published ports require recreate deployment.
 
 Production attachments, fixed addresses and published-port exceptions are not inherited by previews. Preview networks and volumes remain isolated and ephemeral. Persistent production volumes survive project/application deletion.
+
+## TLS policy and proxy upgrades
+
+Every HTTPS, gRPC and TCP TLS-terminating listener requires TLS 1.3 and prefers `X25519MLKEM768`, then `SecP256r1MLKEM768`. Clients without hybrid support can negotiate `X25519`, `P-384` or `P-256`, in that order. TLS 1.2 and earlier are rejected. TLS 1.3 cipher suites are AES-256-GCM, ChaCha20-Poly1305 and AES-128-GCM. Existing RSA/ECDSA certificates still authenticate connections; this change adds hybrid key exchange, not post-quantum certificate signatures.
+
+The official Docker image uses OpenSSL; [OpenSSL 3.5+ supports these hybrid groups](https://docs.openssl.org/3.5/man3/SSL_CTX_set1_curves/). The [HAProxy PQC guide](https://www.haproxy.com/blog/how-to-enable-post-quantum-cryptography-and-tls-termination-with-haproxy) documents the AWS-LC performance packages, but those packages are not needed for this OpenSSL-based image. Shipyard validates the generated configuration using the exact runtime image ID before applying it. Unsupported group names cause validation to fail rather than removing the PQC policy.
+
+TCP passthrough negotiates TLS at the application, so the application's TLS stack controls PQC there. HTTPS and TCP termination forward plaintext over the managed bridge; gRPC uses h2c. This policy protects client-to-HAProxy key exchange and does not add backend TLS.
+
+New servers pull `haproxy:3.5-alpine`. Existing 3.5 containers retain their image ID across configuration reloads. Shipyard refuses to reload older versions and reports that the managed container must be recreated with the new image. Recreate it during a maintenance window, preserving both `/var/lib/shipyard/proxy` mounts, host networking, the restart policy and the `haproxy -W -db -f /usr/local/etc/haproxy/haproxy.cfg` command. Before starting 3.5, remove the obsolete `master-worker` line from the persisted `haproxy.cfg`; HAProxy 3.5 rejects it and the startup command already enables this mode with `-W`. Complete any pending generation recovery on the old proxy before changing images. Container recreation interrupts connections; updating Shipyard alone does not replace an older running proxy. After recreation, apply HAProxy settings or deploy an application to validate and load the new TLS policy.
+
+For live verification, inspect `docker exec shipyard-haproxy haproxy -vv`, then connect with a PQ-aware client forcing `X25519MLKEM768` (for example, OpenSSL 3.5+ `s_client -connect HOST:443 -servername DOMAIN -tls1_3 -groups X25519MLKEM768`). Check that the negotiated group is hybrid. A classical-only TLS 1.3 client should still succeed, while a TLS 1.2-only client should fail.
 
 ## SSH and firewall
 

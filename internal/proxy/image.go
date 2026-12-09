@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -40,8 +41,8 @@ func runtimeImage(ctx context.Context, r remote.Executor, log io.Writer) (string
 	if err != nil {
 		return "", exists, err
 	}
-	if !strings.Contains(version, "HAProxy version 3.4.") {
-		return "", exists, errors.New("HAProxy 3.4 is required; recreate this testing server's managed HAProxy container using haproxy:3.4-alpine")
+	if !strings.HasPrefix(version, "HAProxy version 3.5.") {
+		return "", exists, fmt.Errorf("HAProxy 3.5 is required; recreate this server's managed HAProxy container using %s", Image)
 	}
 	return image, exists, nil
 }

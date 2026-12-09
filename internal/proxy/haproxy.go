@@ -57,7 +57,9 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 			cfg.WriteString(fmt.Sprintf("  bind %s%s%s\n", net.JoinHostPort(address, strconv.Itoa(port)), v6only, options))
 		}
 	}
-	cfg.WriteString("global\n  log stdout format raw local0\n  master-worker\n  maxconn 4096\n  hard-stop-after 1h\n  stats socket /var/lib/haproxy/admin.sock mode 600 level admin\n\ndefaults\n  log global\n  timeout connect 5s\n  timeout client 1h\n  timeout server 1h\n  timeout tunnel 1h\n\n")
+	// These defaults cover every TLS-terminating listener, including dedicated
+	// TCP ports. Hybrid key exchange needs TLS 1.3 and OpenSSL 3.5+ in the image.
+	cfg.WriteString("global\n  log stdout format raw local0\n  maxconn 4096\n  hard-stop-after 1h\n  stats socket /var/lib/haproxy/admin.sock mode 600 level admin\n  ssl-default-bind-options ssl-min-ver TLSv1.3\n  ssl-default-bind-curves X25519MLKEM768:SecP256r1MLKEM768:X25519:P-384:P-256\n  ssl-default-bind-ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256\n\ndefaults\n  log global\n  timeout connect 5s\n  timeout client 1h\n  timeout server 1h\n  timeout tunnel 1h\n\n")
 	renderErrorConfig(&cfg)
 	addresses := opts.WebAddresses
 	if addresses == nil {

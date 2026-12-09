@@ -361,7 +361,7 @@ Use Docker healthchecks or a configurable HTTP readiness path. Otherwise, readin
 - TCP supports TLS termination and TLS passthrough. Passthrough certificates belong to the application.
 - Ports **22, 80, and 443** cannot be assigned to TCP routes.
 - Raw TCP uses DNS-only records unless you separately supply a compatible proxy product.
-- Destination proxies use `haproxy:3.4-alpine`.
+- Destination proxies use `haproxy:3.5-alpine` with TLS 1.3 and hybrid post-quantum key exchange preferred. Clients without hybrid support can use classical TLS 1.3 groups; TLS 1.2 clients are rejected. This applies to HTTPS, gRPC and TCP TLS termination. See [TLS policy and proxy upgrades](docs/networking.md#tls-policy-and-proxy-upgrades).
 - In **Servers → Ingress IPs**, administrators register detected public addresses and grant each one to teams. App operators select one granted IPv4 or IPv6 address per route or public preview configuration.
 - HAProxy serves HTTPS and gRPC from separate frontends for each registered IP. TCP ports can be reused on different IPs. Shipyard creates a single managed DNS record from the selected address.
 - On upgrade, existing routes use the server’s configured public IPv4, which is granted to existing teams. If Shipyard cannot bind that address, it preserves the working proxy generation and shows a retryable error under **Ingress IPs**.

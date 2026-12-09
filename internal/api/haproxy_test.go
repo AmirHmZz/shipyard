@@ -79,7 +79,7 @@ func TestHAProxyAdminCSRFRevisionsAndCleanup(t *testing.T) {
 	if err := json.Unmarshal(b, &state); err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Frontends) != 2 || state.Image != "haproxy:3.4-alpine" {
+	if len(state.Frontends) != 2 || state.Image != "haproxy:3.5-alpine" {
 		t.Fatal(state)
 	}
 	if status, _ = request("PUT", path, `{"version":0,"bindings":{"web":["127.0.0.1"]}}`, admin, "csrf"); status != 202 {

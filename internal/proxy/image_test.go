@@ -62,7 +62,7 @@ func (f *imageFixture) DialContext(context.Context, string, string) (net.Conn, e
 }
 func TestApplyValidatesExactRuntimeImage(t *testing.T) {
 	for _, existing := range []bool{true, false} {
-		f := &imageFixture{existing: existing, version: "3.4.7-test"}
+		f := &imageFixture{existing: existing, version: "3.5.0-test"}
 		cfg, err := Render(nil)
 		if err != nil {
 			t.Fatal(err)
@@ -87,13 +87,15 @@ func TestApplyValidatesExactRuntimeImage(t *testing.T) {
 			t.Fatal("validation and launch did not use the resolved runtime image", f.commands)
 		}
 	}
-	f := &imageFixture{existing: true, version: "3.2.1-old"}
-	if err := Apply(context.Background(), f, "global\n", nil, io.Discard); err == nil || !strings.Contains(err.Error(), "recreate") {
-		t.Fatal("older container was silently updated", err)
-	}
-	for _, command := range f.commands {
-		if strings.Contains(command, "USR2") {
-			t.Fatal("unsupported version was reloaded")
+	for _, version := range []string{"3.2.1-old", "3.4.7-old", "3.6.0", "3.5-dev0", "garbage HAProxy version 3.5.0"} {
+		f := &imageFixture{existing: true, version: version}
+		if err := Apply(context.Background(), f, "global\n", nil, io.Discard); err == nil || !strings.Contains(err.Error(), "recreate") || !strings.Contains(err.Error(), Image) {
+			t.Fatal("unsupported container was silently updated", version, err)
+		}
+		for _, command := range f.commands {
+			if strings.Contains(command, "USR2") || strings.Contains(command, "'haproxy' '-c'") || strings.Contains(command, "'docker' 'pull'") {
+				t.Fatal("unsupported container was modified", version, command)
+			}
 		}
 	}
 }

@@ -1,5 +1,13 @@
 # Release implementation validation
 
+## HAProxy 3.5 and hybrid post-quantum TLS (2026-12-09)
+
+- Updated the managed image to `haproxy:3.5-alpine` and removed the `master-worker` configuration directive rejected by 3.5. The existing `-W` startup flag enables master-worker mode.
+- Tested the official image with manifest digest `sha256:3a59e9cdcd338d3281c2af5e0382cf3ac887c1b8f478685b8ffb4980dd36c785`, reporting HAProxy `3.5.0-cf7df90` and OpenSSL `3.5.10`.
+- Both generated listener layouts passed real `haproxy -c` validation in disposable local containers. Across HTTPS, gRPC ALPN and TCP termination, 36 verified TLS 1.3 handshakes passed: default hybrid selection, forced `X25519MLKEM768`, forced `SecP256r1MLKEM768`, and each of the three classical fallback groups. All six TLS 1.2-only attempts were rejected with a protocol-version alert. Test containers were removed afterward.
+- `go test ./internal/proxy ./internal/control ./internal/api` passed on Windows. Database-dependent and opt-in Linux deployment tests were skipped; the full SSH deployment/rollback and native-host suites were not run. The existing Linux protocol suite now checks hybrid selection, forced groups, ALPN and TLS 1.2 rejection in CI.
+- No live server was changed, and no commit, publication or remote CI run was performed. Existing older proxy containers require the maintenance procedure in [TLS policy and proxy upgrades](networking.md#tls-policy-and-proxy-upgrades).
+
 ## Job applications (2026-10-23)
 
 - Added explicit Job applications, schema 7, prepared releases, PostgreSQL scheduling, single-run admission, retries, durable cancellation, attempt history and replayable redacted logs. Existing applications default to Service workloads.

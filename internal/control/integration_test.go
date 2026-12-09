@@ -232,6 +232,9 @@ func TestLinuxDeploymentRollbackAndProtocols(t *testing.T) {
 			return nil, e
 		}
 		defer res.Body.Close()
+		if res.TLS == nil || res.TLS.Version != tls.VersionTLS13 || res.TLS.CurveID != tls.X25519MLKEM768 {
+			return nil, fmt.Errorf("HTTPS did not prefer TLS 1.3 with X25519MLKEM768: %+v", res.TLS)
+		}
 		var result map[string]string
 		e = json.NewDecoder(res.Body).Decode(&result)
 		return result, e
@@ -240,6 +243,36 @@ func TestLinuxDeploymentRollbackAndProtocols(t *testing.T) {
 	if e != nil || body["version"] != "first" || body["path"] != "/api/hello" {
 		t.Fatal("HTTP/TLS/domain route", body, e)
 	}
+	// Force each group so a successful handshake cannot conceal a classical
+	// fallback. Exercise the shared web frontend and both TCP termination ports.
+	for _, listener := range []struct{ port, name, alpn string }{
+		{"443", "app.example.com", "http/1.1"},
+		{"443", "grpc.example.com", "h2"},
+		{"15432", "tcp.example.com", ""},
+		{"15433", "tcp.example.com", ""},
+	} {
+		for _, group := range []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.X25519, tls.CurveP384, tls.CurveP256} {
+			config := &tls.Config{RootCAs: pool, ServerName: listener.name, MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{group}}
+			if listener.alpn != "" {
+				config.NextProtos = []string{listener.alpn}
+			}
+			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", net.JoinHostPort(host, listener.port), config)
+			if err != nil {
+				t.Fatalf("TLS group %s on %s:%s: %v", group, listener.name, listener.port, err)
+			}
+			state := conn.ConnectionState()
+			conn.Close()
+			if state.Version != tls.VersionTLS13 || state.CurveID != group || state.NegotiatedProtocol != listener.alpn {
+				t.Fatalf("unexpected TLS negotiation on %s:%s: version=%s group=%s alpn=%q", listener.name, listener.port, tls.VersionName(state.Version), state.CurveID, state.NegotiatedProtocol)
+			}
+		}
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", net.JoinHostPort(host, listener.port), &tls.Config{RootCAs: pool, ServerName: listener.name, MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12})
+		if err == nil {
+			conn.Close()
+			t.Fatalf("TLS 1.2 accepted on %s:%s", listener.name, listener.port)
+		}
+	}
+	t.Log("TLS 1.3 hybrid ML-KEM groups, classical fallback, ALPN and TLS 1.2 rejection passed for HTTPS, gRPC and TCP termination")
 	ws, _, e := websocket.Dial(ctx, "wss://app.example.com/ws", &websocket.DialOptions{HTTPClient: httpClient})
 	if e != nil {
 		t.Fatal("WebSocket", e)
@@ -433,7 +466,7 @@ func TestLinuxDeploymentRollbackAndProtocols(t *testing.T) {
 	if _, err = get(); err != nil {
 		t.Fatal("recovery lost HTTPS", err)
 	}
-	t.Log("HAProxy 3.4 binding settings, failed bind recovery and interrupted reload recovery passed")
+	t.Log("HAProxy 3.5 binding settings, failed bind recovery and interrupted reload recovery passed")
 	source.compose = true
 	source.version = "compose-first"
 	composeSpec := spec
