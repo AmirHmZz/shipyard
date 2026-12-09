@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.24.0] (2026-12-09)
+
+### Features
+
+- Manage public ingress IPs per server and grant teams access to individual addresses. Application routes and public previews select a granted IP, with separate hostname maps and certificates for each listener.
+- Select a saved SOCKS proxy per server for Docker build client requests, including registry authentication requests. Docker Engine registry traffic continues using the host daemon's proxy configuration.
+- Upgrade the managed load balancer to HAProxy 3.5. TLS-terminating HTTPS, gRPC and TCP listeners require TLS 1.3 and prefer hybrid post-quantum ML-KEM key exchange, with classical TLS 1.3 fallback for clients without hybrid support.
+
+### Bug Fixes
+
+- Retry interrupted release cleanup while preserving files changed outside Shipyard, source files without verified ownership, shared images, persistent application volumes and artifacts still needed by running workloads or rollbacks.
+- Fence delayed deployment commands after a controller disconnects so superseded operations cannot modify a newer deployment.
+- Refresh ingress settings during native platform readiness checks so startup can activate the dashboard listener without leaving health checks pointed at an outdated address.
+- Supply the required host utilities in Linux test fixtures and update browser fixtures for ingress address selection.
+
+### Upgrade Notes
+
+- Migration 015 registers each server's primary ingress IP, preserves team access and queues a validated proxy cutover. Downgrading to schema 14 is blocked after ingress addresses have been adopted.
+- Existing HAProxy containers require separate recreation with `haproxy:3.5-alpine`; updating Shipyard does not replace them. Remove the obsolete `master-worker` configuration line before starting 3.5 and apply HAProxy settings afterward. Follow [TLS policy and proxy upgrades](https://github.com/AmirHmZz/shipyard/blob/v0.24.0/docs/networking.md#tls-policy-and-proxy-upgrades).
+- TLS 1.2 clients can no longer connect to TLS-terminating listeners. PQC protects client-to-HAProxy key exchange; backend connections and certificate signatures are unchanged. TCP passthrough uses the application's TLS policy.
+
 ## [0.23.0] (2026-11-24)
 
 ### Features
