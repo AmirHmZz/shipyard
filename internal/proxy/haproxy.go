@@ -93,13 +93,17 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 			bind(frontend, address, 443, " ssl crt-list /usr/local/etc/haproxy/maps/"+file+tlsOptions)
 		}
 		cfg.WriteString("  option httplog\n  http-request set-header X-Forwarded-Proto https if { ssl_fc }\n  http-request set-header X-Forwarded-Proto http unless { ssl_fc }\n  option forwardfor\n")
-		if ch != nil && len(ch.Domains) > 0 && (address == "" || ch.Address == address) {
-			cfg.WriteString("  acl acme_host req.hdr(host),lower,field(1,:),regsub(\\.$,,) -m str " + strings.Join(ch.Domains, " ") + "\n  acl acme_path path_reg ^/\\.well-known/acme-challenge/[A-Za-z0-9_-]{16,256}$\n  http-request set-var(txn.acme_request) bool(true) if !{ ssl_fc } acme_host acme_path\n  use_backend shipyard_acme if { var(txn.acme_request) -m bool }\n")
+		acme := ch != nil && len(ch.Domains) > 0 && (address == "" || ch.Address == address)
+		if acme {
+			cfg.WriteString("  acl acme_host req.hdr(host),lower,field(1,:),regsub(\\.$,,) -m str " + strings.Join(ch.Domains, " ") + "\n  acl acme_path path_reg ^/\\.well-known/acme-challenge/[A-Za-z0-9_-]{16,256}$\n  http-request set-var(txn.acme_request) bool(true) if !{ ssl_fc } acme_host acme_path\n")
 		}
 		cfg.WriteString("  http-request set-var(txn.shipyard_host) req.hdr(host),lower,field(1,:),regsub(\\.$,,)\n")
 		fmt.Fprintf(&cfg, "  http-request set-var(txn.shipyard_backend) var(txn.shipyard_host),map(/usr/local/etc/haproxy/maps/%s)\n", webFile(address, "hosts.map"))
 		fmt.Fprintf(&cfg, "  http-request set-var(txn.shipyard_backend) var(txn.shipyard_host),map_reg(/usr/local/etc/haproxy/maps/%s,not_found) unless { var(txn.shipyard_backend) -m found }\n", webFile(address, "wildcards.map"))
 		fmt.Fprintf(&cfg, "  http-request redirect scheme https code 308 if !{ ssl_fc } !{ var(txn.acme_request) -m bool } { var(txn.shipyard_backend),map(/usr/local/etc/haproxy/maps/%s,0) -m int eq 1 }\n", webFile(address, "redirects.map"))
+		if acme {
+			cfg.WriteString("  use_backend shipyard_acme if { var(txn.acme_request) -m bool }\n")
+		}
 		cfg.WriteString("  use_backend %[var(txn.shipyard_backend)]\n  default_backend not_found\n\n")
 	}
 	ports := map[string]bool{}
