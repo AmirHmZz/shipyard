@@ -32,7 +32,7 @@ async function sidebarFixture(page: Page, version: string | null = "9.8.7") {
   });
 }
 
-test("desktop icon rail persists while mobile navigation stays expanded", async ({
+test("desktop navigation starts collapsed and animates while mobile navigation stays expanded", async ({
   page,
 }, info) => {
   await sidebarFixture(page);
@@ -44,7 +44,7 @@ test("desktop icon rail persists while mobile navigation stays expanded", async 
   await page.goto("/projects");
   if (info.project.name === "mobile") {
     await expect(
-      page.getByRole("button", { name: "Collapse sidebar" }),
+      page.getByRole("button", { name: "Expand sidebar" }),
     ).toBeHidden();
     await page.getByRole("button", { name: "Open navigation" }).click();
     const drawer = page.getByRole("dialog");
@@ -63,8 +63,18 @@ test("desktop icon rail persists while mobile navigation stays expanded", async 
     await expect(page).toHaveURL(/\/projects$/);
     return;
   }
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const sidebar = page.locator("#desktop-sidebar");
+  const content = page.getByRole("main").locator("..");
+  await expect(sidebar).toHaveCSS("width", "64px");
+  await expect(content).toHaveCSS("margin-left", "64px");
+  await expect(sidebar).toHaveCSS("transition-property", "width");
+  await expect(content).toHaveCSS("transition-property", "margin-left");
+  await expect(sidebar).toHaveCSS("transition-duration", "0.2s");
+  await expect(content).toHaveCSS("transition-duration", "0.2s");
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
   await expect(sidebar).toHaveCSS("width", "240px");
+  await expect(content).toHaveCSS("margin-left", "240px");
   const projects = sidebar.getByRole("link", {
     name: "Projects",
     exact: false,
@@ -77,6 +87,7 @@ test("desktop icon rail persists while mobile navigation stays expanded", async 
   ).toBeVisible();
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(sidebar).toHaveCSS("width", "64px");
+  await expect(content).toHaveCSS("margin-left", "64px");
   await expect(projects).toHaveCSS("display", "flex");
   const linkBox = await projects.boundingBox();
   const iconBox = await projects.locator("svg").boundingBox();
@@ -111,6 +122,13 @@ test("desktop icon rail persists while mobile navigation stays expanded", async 
   await page.getByRole("button", { name: "Expand sidebar" }).focus();
   await page.keyboard.press("Enter");
   await expect(sidebar).toHaveCSS("width", "240px");
+  await page.reload();
+  await expect(sidebar).toHaveCSS("width", "240px");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(sidebar).toHaveCSS("transition-duration", "0s");
+  await expect(content).toHaveCSS("transition-duration", "0s");
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(sidebar).toHaveCSS("width", "64px");
 });
 
 for (const version of ["dev", null]) {
@@ -125,11 +143,12 @@ for (const version of ["dev", null]) {
       info.project.name === "mobile"
         ? page.getByRole("dialog")
         : page.locator("#desktop-sidebar");
-    await expect(
-      sidebar.getByText(version === "dev" ? "SHIPYARD dev" : "SHIPYARD", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    const label = version === "dev" ? "SHIPYARD dev" : "SHIPYARD";
+    const identity =
+      info.project.name === "mobile"
+        ? sidebar.getByText(label, { exact: true })
+        : sidebar.getByRole("button", { name: label, exact: true });
+    await expect(identity).toBeVisible();
     await expect(
       sidebar.getByText("SHIPYARD v0.1", { exact: true }),
     ).toHaveCount(0);

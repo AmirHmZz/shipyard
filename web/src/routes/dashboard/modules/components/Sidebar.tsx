@@ -47,7 +47,7 @@ export function Sidebar({ close, collapsed = false, admin }: SidebarProps) {
           collapsed ? "justify-center px-0" : "px-6",
         )}
       >
-        <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
           <Anchor className="size-5" />
         </div>
         <span

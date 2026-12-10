@@ -2,9 +2,9 @@ const key = "shipyard.sidebar.v1";
 
 export function readSidebarCollapsed(): boolean {
   try {
-    return localStorage.getItem(key) === "collapsed";
+    return localStorage.getItem(key) !== "expanded";
   } catch {
-    return false;
+    return true;
   }
 }
 

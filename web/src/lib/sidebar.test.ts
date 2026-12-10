@@ -11,13 +11,13 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("persists the icon-rail preference and defaults to expanded", () => {
+it("persists the icon-rail preference and defaults to collapsed", () => {
   const values = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key),
     setItem: (key: string, value: string) => values.set(key, value),
   });
-  expect(readSidebarCollapsed()).toBe(false);
+  expect(readSidebarCollapsed()).toBe(true);
   writeSidebarCollapsed(true);
   expect(readSidebarCollapsed()).toBe(true);
   writeSidebarCollapsed(false);
@@ -33,8 +33,8 @@ it("works when storage is unavailable", () => {
       throw new Error("disabled");
     },
   });
-  expect(readSidebarCollapsed()).toBe(false);
-  expect(() => writeSidebarCollapsed(true)).not.toThrow();
+  expect(readSidebarCollapsed()).toBe(true);
+  expect(() => writeSidebarCollapsed(false)).not.toThrow();
 });
 
 it.each(contractFixtures("BuildInfo"))(

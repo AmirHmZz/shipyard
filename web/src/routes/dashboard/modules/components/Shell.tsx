@@ -62,17 +62,20 @@ export function Shell({ session }: ShellProps) {
     toggleSidebar,
   } = handlers;
   return (
-    <div className="min-h-screen">
+    <div
+      className={cn(
+        "min-h-screen",
+        collapsed ? "[--sidebar-width:4rem]" : "[--sidebar-width:15rem]",
+      )}
+    >
+      {/* Keep the icons aligned while the sidebar reveals or clips its labels. */}
       <aside
         id="desktop-sidebar"
-        className={cn(
-          "fixed inset-y-0 left-0 z-30 hidden border-r bg-sidebar lg:block",
-          collapsed ? "w-16" : "w-60",
-        )}
+        className="fixed inset-y-0 left-0 z-30 hidden w-(--sidebar-width) grid-cols-[calc(var(--sidebar-width)_-_1px)] overflow-x-clip border-r bg-sidebar whitespace-nowrap motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-in-out lg:grid"
       >
         <Sidebar collapsed={collapsed} admin={session.user.admin} />
       </aside>
-      <div className={collapsed ? "lg:ml-16" : "lg:ml-60"}>
+      <div className="lg:ml-(--sidebar-width) motion-safe:lg:transition-[margin-left] motion-safe:lg:duration-200 motion-safe:lg:ease-in-out">
         <header className="sticky top-0 z-20 flex h-16 items-center gap-4 border-b bg-background/95 px-5 backdrop-blur md:px-9">
           <Button
             variant="ghost"
