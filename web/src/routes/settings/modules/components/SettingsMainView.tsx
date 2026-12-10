@@ -1,5 +1,6 @@
 import {
   Bell,
+  BadgeCheck,
   Download,
   History as HistoryIcon,
   ListTodo,
@@ -9,12 +10,12 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import { Navigate, useSearchParams } from "react-router";
 
 import type { Session } from "@/lib/api/types";
 
 import { PageHeader } from "@/components/Shared";
-import { TabScroller } from "@/components/TabScroller";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { Backup } from "./Backup";
@@ -27,74 +28,92 @@ import { Security } from "./Security";
 import { SystemUpdates } from "./SystemUpdates";
 import { UserSettings } from "./UserSettings";
 
+const settingsTabs = [
+  { value: "security", label: "Account security", icon: ShieldCheck },
+  { value: "mcp", label: "MCP access", icon: Plug },
+  { value: "updates", label: "System updates", icon: RefreshCw, admin: true },
+  {
+    value: "dashboard",
+    label: "Dashboard access",
+    icon: LockKeyhole,
+    admin: true,
+  },
+  {
+    value: "certificates",
+    label: "Certificates",
+    icon: BadgeCheck,
+    admin: true,
+  },
+  { value: "backup", label: "Backup & recovery", icon: Download, admin: true },
+  { value: "jobs", label: "Jobs", icon: ListTodo, admin: true },
+  { value: "alerts", label: "Alerts", icon: Bell, admin: true },
+  { value: "users", label: "Users", icon: Users, admin: true },
+  { value: "audit", label: "Audit log", icon: HistoryIcon },
+];
+
+const sideNavigationQuery = "(min-width: 64rem)";
+
+function subscribeToSideNavigation(onChange: () => void) {
+  const query = window.matchMedia(sideNavigationQuery);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function hasSideNavigation() {
+  return window.matchMedia(sideNavigationQuery).matches;
+}
+
+function getServerSideNavigation() {
+  return false;
+}
+
 export type SettingsMainViewProps = { session: Session };
 export function SettingsMainView({ session }: SettingsMainViewProps) {
+  const [params, setParams] = useSearchParams();
+  const sideNavigation = useSyncExternalStore(
+    subscribeToSideNavigation,
+    hasSideNavigation,
+    getServerSideNavigation,
+  );
+  const tabs = settingsTabs.filter((tab) => !tab.admin || session.user.admin);
+  const requestedTab = params.get("tab");
+  const activeTab =
+    tabs.find((tab) => tab.value === requestedTab)?.value ?? "security";
+
   function handleTabsValueChange(tab: string) {
-    return setParams({ tab });
+    setParams({ tab });
   }
 
-  const [params, setParams] = useSearchParams();
-  if (session.user.admin && params.get("tab") === "alerts")
+  if (activeTab === "alerts")
     return <Navigate replace to="/monitoring?view=defaults" />;
   return (
     <>
       <PageHeader
         eyebrow="Workspace"
         title="Settings"
-        description="Your account, operational history, and recovery tools."
+        description="Manage your account, access, and Shipyard installation."
       />
       <Tabs
-        value={params.get("tab") || "security"}
+        className="grid items-start gap-5 lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-6"
+        orientation={sideNavigation ? "vertical" : "horizontal"}
+        value={activeTab}
         onValueChange={handleTabsValueChange}
       >
-        <TabScroller>
-          <TabsList>
-            <TabsTrigger value="security">
-              <ShieldCheck aria-hidden="true" />
-              Account security
+        <TabsList
+          aria-label="Settings sections"
+          className="grid w-full grid-cols-2 items-stretch gap-1 rounded-xl border bg-card p-1.5 group-data-[orientation=horizontal]/tabs:h-auto sm:grid-cols-3 lg:grid-cols-1"
+        >
+          {tabs.map(({ value, label, icon: Icon }) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="h-full min-h-10 justify-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs whitespace-normal text-muted-foreground hover:bg-muted data-[state=active]:border-primary/20 data-[state=active]:bg-primary/10 data-[state=active]:text-primary dark:data-[state=active]:border-primary/20 dark:data-[state=active]:bg-primary/10 dark:data-[state=active]:text-primary lg:text-sm"
+            >
+              <Icon aria-hidden="true" />
+              {label}
             </TabsTrigger>
-            {session.user.admin && (
-              <>
-                <TabsTrigger value="updates">
-                  <RefreshCw aria-hidden="true" />
-                  System updates
-                </TabsTrigger>
-                <TabsTrigger value="dashboard">
-                  <LockKeyhole aria-hidden="true" />
-                  Dashboard access
-                </TabsTrigger>
-                <TabsTrigger value="certificates">
-                  <LockKeyhole aria-hidden="true" />
-                  Certificates
-                </TabsTrigger>
-                <TabsTrigger value="backup">
-                  <Download aria-hidden="true" />
-                  Backup & recovery
-                </TabsTrigger>
-                <TabsTrigger value="jobs">
-                  <ListTodo aria-hidden="true" />
-                  Jobs
-                </TabsTrigger>
-                <TabsTrigger value="alerts">
-                  <Bell aria-hidden="true" />
-                  Alerts
-                </TabsTrigger>
-                <TabsTrigger value="users">
-                  <Users aria-hidden="true" />
-                  Users
-                </TabsTrigger>
-              </>
-            )}
-            <TabsTrigger value="mcp">
-              <Plug aria-hidden="true" />
-              MCP access
-            </TabsTrigger>
-            <TabsTrigger value="audit">
-              <HistoryIcon aria-hidden="true" />
-              Audit log
-            </TabsTrigger>
-          </TabsList>
-        </TabScroller>
+          ))}
+        </TabsList>
         <TabsContent value="security">
           <Security session={session} />
           <PasswordSettings />
@@ -118,9 +137,6 @@ export function SettingsMainView({ session }: SettingsMainViewProps) {
             </TabsContent>
             <TabsContent value="jobs">
               <History type="jobs" />
-            </TabsContent>
-            <TabsContent value="alerts">
-              <Navigate replace to="/monitoring?view=defaults" />
             </TabsContent>
             <TabsContent value="users">
               <UserSettings session={session} />
