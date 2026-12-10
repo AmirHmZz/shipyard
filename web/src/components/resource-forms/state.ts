@@ -42,6 +42,7 @@ export function initialResourceFormState({
     (resource) => resource.id === (existing?.parentId || parentId),
   );
   let data = { ...defaults[kind], ...existing?.data };
+  if (kind === "server" && data.connection === "local") delete data.authMethod;
   if (kind === "application")
     data = {
       ...data,

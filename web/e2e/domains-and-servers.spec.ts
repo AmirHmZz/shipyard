@@ -80,8 +80,8 @@ function certificate(overrides: Partial<Certificate>): Certificate {
     ...overrides,
   };
 }
-async function mock(page: Page) {
-  const resources = structuredClone(initial);
+async function mock(page: Page, additional: Resource[] = []) {
+  const resources = structuredClone([...initial, ...additional]);
   const requests: string[] = [];
   const writes: Input[] = [];
   await page.route("**/api/v1/**", async (route) => {
@@ -127,12 +127,13 @@ async function mock(page: Page) {
       resources.push(saved);
       return route.fulfill({ status: 201, json: saved });
     }
-    if (path === "/api/v1/resources/server") {
+    if (request.method() === "PUT" && path.startsWith("/api/v1/resources/")) {
       const input: Input = request.postDataJSON();
       writes.push(input);
-      const saved = resources.find((r) => r.id === "server");
+      const saved = resources.find((r) => path === `/api/v1/resources/${r.id}`);
       if (!saved) throw new Error("Expected the saved server fixture");
       saved.name = input.name || "";
+      saved.data = input.data;
       return route.fulfill({ json: saved });
     }
     if (path.endsWith("/records"))
@@ -303,6 +304,48 @@ test("domains open from a table into scoped records and certificate views", asyn
     .getByRole("link", { name: "DNS & domains", exact: true })
     .click();
   await expect(page).toHaveURL(/\/dns$/);
+});
+
+test("Local host settings save without SSH authentication", async ({
+  page,
+}) => {
+  const { writes } = await mock(page, [
+    resource("shipyard-local", "server", "Local host", {
+      connection: "local",
+      daemonId: "local-engine",
+      authMethod: "",
+      host: "",
+      port: 0,
+      user: "",
+      fingerprint: "",
+      ipv4: "192.0.2.10",
+      ipv6: "",
+    }),
+    resource("build-proxy", "proxy", "Build proxy", {
+      scheme: "socks5h",
+      host: "proxy.example.com",
+      port: 1080,
+    }),
+  ]);
+  await page.goto("/servers");
+  await page.getByRole("button", { name: "Configure", exact: true }).click();
+  const form = page.getByRole("main");
+  await form.getByLabel("Public IPv4", { exact: true }).fill("192.0.2.11");
+  await form
+    .getByRole("combobox", { name: "Select Docker build proxy" })
+    .click();
+  await page.getByRole("option", { name: "Build proxy", exact: true }).click();
+  await form.getByRole("button", { name: "Save server" }).click();
+  await expect(page).toHaveURL(/\/servers$/);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].data).toMatchObject({
+    connection: "local",
+    daemonId: "local-engine",
+    ipv4: "192.0.2.11",
+    dockerBuildProxyId: "build-proxy",
+  });
+  expect(writes[0].data).not.toHaveProperty("authMethod");
+  expect(writes[0].secrets).toEqual({});
 });
 
 test("server forms recommend private keys and keep passwords masked and write-only", async ({
