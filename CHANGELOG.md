@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.25.0] (2026-12-11)
+
+### Features
+
+- Use the same section navigation in Settings and on application pages, with a vertical menu on desktop and a grid on smaller screens.
+- Start the desktop sidebar collapsed when no preference is saved. Animate the sidebar and page together when expanding or collapsing, and respect reduced-motion preferences.
+
+### Bug Fixes
+
+- Save Local host settings, including public IP addresses and the Docker build proxy, without requiring an SSH authentication method.
+- Generate HAProxy request rules before backend selection to eliminate rule-order warnings.
+
+### Upgrade Notes
+
+- No additional database migration is required when upgrading from 0.24.0.
+
 ## [0.24.0] (2026-12-09)
 
 ### Features
