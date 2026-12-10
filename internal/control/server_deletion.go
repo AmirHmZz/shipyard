@@ -254,20 +254,26 @@ func inspectDeletionObjects[T any](ctx context.Context, node remote.Executor, ki
 	if kind == "container" {
 		args = []string{"docker", "ps", "-aq"}
 	}
-	ids, e := deploy.Output(ctx, node, args...)
-	if e != nil {
-		return nil, e
+	for attempt := 0; ; attempt++ {
+		ids, err := deploy.Output(ctx, node, args...)
+		if err != nil {
+			return nil, err
+		}
+		if ids == "" {
+			return []T{}, nil
+		}
+		raw, err := deploy.Output(ctx, node, append([]string{"docker", kind, "inspect"}, strings.Fields(ids)...)...)
+		// A short-lived container can disappear between Docker listing and inspecting it.
+		if attempt == 0 && kind == "container" && err != nil && strings.Contains(err.Error(), "No such container:") {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var out []T
+		err = json.Unmarshal([]byte(raw), &out)
+		return out, err
 	}
-	if ids == "" {
-		return []T{}, nil
-	}
-	raw, e := deploy.Output(ctx, node, append([]string{"docker", kind, "inspect"}, strings.Fields(ids)...)...)
-	if e != nil {
-		return nil, e
-	}
-	var out []T
-	e = json.Unmarshal([]byte(raw), &out)
-	return out, e
 }
 
 func (c *Controller) inventoryServerDeletion(ctx context.Context, m *serverDeletionManifest, node remote.Node) error {

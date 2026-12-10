@@ -10,13 +10,13 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
-import { useSyncExternalStore } from "react";
 import { Navigate, useSearchParams } from "react-router";
 
 import type { Session } from "@/lib/api/types";
 
+import { SectionTabs } from "@/components/SectionTabs";
 import { PageHeader } from "@/components/Shared";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsContent } from "@/components/ui/tabs";
 
 import { Backup } from "./Backup";
 import { CertificateNetwork } from "./CertificateNetwork";
@@ -51,30 +51,9 @@ const settingsTabs = [
   { value: "audit", label: "Audit log", icon: HistoryIcon },
 ];
 
-const sideNavigationQuery = "(min-width: 64rem)";
-
-function subscribeToSideNavigation(onChange: () => void) {
-  const query = window.matchMedia(sideNavigationQuery);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-function hasSideNavigation() {
-  return window.matchMedia(sideNavigationQuery).matches;
-}
-
-function getServerSideNavigation() {
-  return false;
-}
-
 export type SettingsMainViewProps = { session: Session };
 export function SettingsMainView({ session }: SettingsMainViewProps) {
   const [params, setParams] = useSearchParams();
-  const sideNavigation = useSyncExternalStore(
-    subscribeToSideNavigation,
-    hasSideNavigation,
-    getServerSideNavigation,
-  );
   const tabs = settingsTabs.filter((tab) => !tab.admin || session.user.admin);
   const requestedTab = params.get("tab");
   const activeTab =
@@ -93,27 +72,12 @@ export function SettingsMainView({ session }: SettingsMainViewProps) {
         title="Settings"
         description="Manage your account, access, and Shipyard installation."
       />
-      <Tabs
-        className="grid items-start gap-5 lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-6"
-        orientation={sideNavigation ? "vertical" : "horizontal"}
+      <SectionTabs
+        label="Settings sections"
+        tabs={tabs}
         value={activeTab}
         onValueChange={handleTabsValueChange}
       >
-        <TabsList
-          aria-label="Settings sections"
-          className="grid w-full grid-cols-2 items-stretch gap-1 rounded-xl border bg-card p-1.5 group-data-[orientation=horizontal]/tabs:h-auto sm:grid-cols-3 lg:grid-cols-1"
-        >
-          {tabs.map(({ value, label, icon: Icon }) => (
-            <TabsTrigger
-              key={value}
-              value={value}
-              className="h-full min-h-10 justify-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs whitespace-normal text-muted-foreground hover:bg-muted data-[state=active]:border-primary/20 data-[state=active]:bg-primary/10 data-[state=active]:text-primary dark:data-[state=active]:border-primary/20 dark:data-[state=active]:bg-primary/10 dark:data-[state=active]:text-primary lg:text-sm"
-            >
-              <Icon aria-hidden="true" />
-              {label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
         <TabsContent value="security">
           <Security session={session} />
           <PasswordSettings />
@@ -146,7 +110,7 @@ export function SettingsMainView({ session }: SettingsMainViewProps) {
         <TabsContent value="audit">
           <History type="audit" />
         </TabsContent>
-      </Tabs>
+      </SectionTabs>
     </>
   );
 }

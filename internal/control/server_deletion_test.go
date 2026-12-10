@@ -27,6 +27,46 @@ type deletionNode struct {
 	failCommand string
 }
 
+type disappearingContainerNode struct {
+	deletionNode
+	diagnostic   string
+	inspectCalls int
+}
+
+func (n *disappearingContainerNode) RunSeparated(ctx context.Context, cmd string, in io.Reader, out, stderr io.Writer) error {
+	if strings.HasPrefix(cmd, remote.Command("docker", "container", "inspect")) {
+		n.inspectCalls++
+		if n.inspectCalls == 1 {
+			n.containers = n.containers[1:]
+			_, _ = io.WriteString(stderr, n.diagnostic)
+			return errors.New("command exited with status 1")
+		}
+	}
+	return n.deletionNode.RunSeparated(ctx, cmd, in, out, stderr)
+}
+
+func TestContainerInventoryRetriesWhenAContainerDisappears(t *testing.T) {
+	node := &disappearingContainerNode{
+		deletionNode: deletionNode{containers: []deletionContainer{{ID: "temporary"}, {ID: "running"}}},
+		diagnostic:   "Error response from daemon: No such container: temporary",
+	}
+	items, err := inspectDeletionObjects[deletionContainer](context.Background(), node, "container")
+	if err != nil || len(items) != 1 || items[0].ID != "running" || node.inspectCalls != 2 {
+		t.Fatalf("expected a fresh inventory, got %+v after %d attempts: %v", items, node.inspectCalls, err)
+	}
+}
+
+func TestContainerInventoryPreservesOtherInspectErrors(t *testing.T) {
+	node := &disappearingContainerNode{
+		deletionNode: deletionNode{containers: []deletionContainer{{ID: "running"}}},
+		diagnostic:   "permission denied",
+	}
+	_, err := inspectDeletionObjects[deletionContainer](context.Background(), node, "container")
+	if err == nil || !strings.Contains(err.Error(), node.diagnostic) || node.inspectCalls != 1 {
+		t.Fatalf("expected the original error without a retry, got %v after %d attempts", err, node.inspectCalls)
+	}
+}
+
 func (n *deletionNode) Close() error { return nil }
 func (n *deletionNode) DialContext(context.Context, string, string) (net.Conn, error) {
 	return nil, errors.New("unused")

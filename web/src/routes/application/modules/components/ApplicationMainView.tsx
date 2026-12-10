@@ -3,7 +3,7 @@ import { lazy, Suspense } from "react";
 import { ConfigurationGuard } from "@/components/ConfigurationSurface";
 import { DeleteResource, DeletionStatus } from "@/components/DeleteResource";
 import { Empty, ErrorState, Loading } from "@/components/Shared";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { TabsContent } from "@/components/ui/tabs";
 import { Variables } from "@/components/variables";
 import { describeError } from "@/lib/api/translate-error";
 import { usesInlineCompose } from "@/lib/compose-source";
@@ -20,7 +20,7 @@ import { ApplicationOverview } from "./ApplicationOverview";
 import { ApplicationPreviews } from "./ApplicationPreviews";
 import { ApplicationResourceLimits } from "./ApplicationResourceLimits";
 import { ApplicationStatus } from "./ApplicationStatus";
-import { ApplicationTabList } from "./ApplicationTabList";
+import { ApplicationTabs } from "./ApplicationTabs";
 import { ApplicationVolumes } from "./ApplicationVolumes";
 import { ComposeSource } from "./ComposeSource";
 import { DeleteDeployment } from "./DeleteDeployment";
@@ -111,8 +111,12 @@ export function ApplicationMainView() {
       )}
       <ApplicationStatus app={app} runtime={runtime} server={server} />
       <DeletionStatus resource={foundApp ?? app} onRetry={retryDeletion} />
-      <Tabs value={tab} onValueChange={setTab}>
-        <ApplicationTabList app={app} directCompose={directCompose} />
+      <ApplicationTabs
+        app={app}
+        directCompose={directCompose}
+        value={tab}
+        onValueChange={setTab}
+      >
         {usesInlineCompose(app.data) && app.canWrite && (
           <TabsContent value="compose">
             <ConfigurationGuard className="max-w-none">
@@ -228,7 +232,7 @@ export function ApplicationMainView() {
             />
           )}
         </TabsContent>
-      </Tabs>
+      </ApplicationTabs>
       <ApplicationActionConfirmation
         confirmAction={confirmAction}
         setConfirmAction={setConfirmAction}

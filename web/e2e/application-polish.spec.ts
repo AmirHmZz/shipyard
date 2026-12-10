@@ -212,12 +212,17 @@ for (const theme of ["light", "dark"]) {
         theme,
       );
     });
-    test("application tabs have icons and compact spacing", async ({
+    test("application sections use responsive navigation and keyboard controls", async ({
       page,
     }, info) => {
       await setup(page);
       await page.goto("/applications/rustrack");
-      const tabs = page.getByRole("tablist");
+      const vertical = info.project.name === "desktop";
+      const tabs = page.getByRole("tablist", { name: "Application sections" });
+      await expect(tabs).toHaveAttribute(
+        "aria-orientation",
+        vertical ? "vertical" : "horizontal",
+      );
       const overview = tabs.getByRole("tab", { name: /^overview$/i });
       await expect(overview).toHaveAttribute("aria-selected", "true");
       for (const tab of await tabs.getByRole("tab").all()) {
@@ -226,14 +231,19 @@ for (const theme of ["light", "dark"]) {
       const panel = page.getByRole("tabpanel");
       const box = (await panel.boundingBox())!;
       const tabBox = (await tabs.boundingBox())!;
-      expect(box.y - tabBox.y - tabBox.height).toBeGreaterThanOrEqual(4);
-      expect(box.y - tabBox.y - tabBox.height).toBeLessThanOrEqual(12);
+      if (vertical) {
+        expect(Math.abs(box.y - tabBox.y)).toBeLessThan(2);
+        expect(box.x - tabBox.x - tabBox.width).toBeGreaterThanOrEqual(20);
+      } else {
+        expect(Math.abs(box.x - tabBox.x)).toBeLessThan(2);
+        expect(box.y - tabBox.y - tabBox.height).toBeGreaterThanOrEqual(16);
+      }
       await overview.focus();
-      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press(vertical ? "ArrowDown" : "ArrowRight");
       await expect(
         tabs.getByRole("tab", { name: /^compose$/i }),
       ).toHaveAttribute("aria-selected", "true");
-      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press(vertical ? "ArrowUp" : "ArrowLeft");
       await expect(overview).toHaveAttribute("aria-selected", "true");
       expect(
         await page.evaluate(
