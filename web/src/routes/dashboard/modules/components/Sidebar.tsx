@@ -1,7 +1,6 @@
 import { Anchor, Info } from "lucide-react";
 import { Link, NavLink } from "react-router";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -59,15 +58,6 @@ export function Sidebar({ close, collapsed = false, admin }: SidebarProps) {
         >
           shipyard<span className="text-sidebar-primary">.</span>
         </span>
-        <Badge
-          variant="outline"
-          className={cn(
-            "rounded-md border-sidebar-border px-1.5 font-mono text-[10px] font-normal text-sidebar-foreground",
-            collapsed && "hidden",
-          )}
-        >
-          BETA
-        </Badge>
       </Link>
       <nav
         aria-label="Main navigation"

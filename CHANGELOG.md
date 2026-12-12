@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.0] (2026-12-12)
+
+### Features
+
+- Navigate the dashboard with a grouped sidebar and open workspace search directly from the mobile header.
+- See resource counts, project logos and recent deployments in a more compact overview. New workspaces can track setup progress as they connect a server and repository and create their first team and project.
+- Scan project, application and server cards more easily with resource names beside their icons and key details grouped below.
+- Use refreshed light and dark themes across the dashboard, charts and Compose editor. Status badges distinguish pending, healthy and failed operations.
+
+### Bug Fixes
+
+- Keep navigation links accessible on short screens by allowing the sidebar menu to scroll.
+- Show the preview environment count without linking to a missing page.
+
+### Upgrade Notes
+
+- No additional database migration is required when upgrading from 0.25.0.
+
 ## [0.25.0] (2026-12-11)
 
 ### Features
