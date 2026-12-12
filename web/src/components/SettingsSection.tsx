@@ -19,10 +19,10 @@ export function SettingsSection({
 }: SettingsSectionProps) {
   return (
     <FlushCard className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b bg-muted/20 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b p-5">
         <div className="flex min-w-0 items-start gap-3">
           <div
-            className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-card text-primary [&>svg]:size-4"
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground [&>svg]:size-4"
             aria-hidden="true"
           >
             {icon}

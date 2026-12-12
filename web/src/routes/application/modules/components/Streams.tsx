@@ -211,7 +211,7 @@ export function LogStream({
           </Alert>
         </div>
       )}
-      <CardContent className="bg-[#121a15] p-0 text-[#d1dfc9]">
+      <CardContent className="bg-console p-0 text-console-foreground">
         <pre
           ref={scroll}
           onScroll={handleScroll}
@@ -221,14 +221,14 @@ export function LogStream({
           {lines.length ? (
             lines.map((line) => (
               <div key={line.number} data-log-number={line.number}>
-                <span className="mr-4 inline-block w-7 select-none text-right text-[#5d715c]">
+                <span className="mr-4 inline-block w-7 select-none text-right text-console-muted">
                   {line.number}
                 </span>
                 {line.text}
               </div>
             ))
           ) : (
-            <span className="text-[#7b9274]">Waiting for log output…</span>
+            <span className="text-console-muted">Waiting for log output…</span>
           )}
         </pre>
       </CardContent>

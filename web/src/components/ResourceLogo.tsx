@@ -18,7 +18,7 @@ export function ResourceLogo({ resource, reorderHandle }: ResourceLogoProps) {
     setFailedURL(url || null);
   }
   const logoClassName =
-    "flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-muted/40";
+    "flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-primary/10 bg-primary/5";
   const logo =
     url && url !== failedURL ? (
       <img

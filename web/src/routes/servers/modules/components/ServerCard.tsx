@@ -41,26 +41,26 @@ export function ServerCard({ server }: ServerCardProps) {
   return (
     <FlushCard className="flex-1">
       <div className="flex flex-col gap-4 p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl border bg-primary/5 text-primary">
+        <div className="flex items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <Server className="size-5" />
           </div>
-          <StateBadge state={status} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-2">
-          <h2 className="break-all text-base font-semibold tracking-tight">
-            {server.name}
-          </h2>
-          <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
-            <Terminal className="mt-0.5 size-3.5 shrink-0" />
-            <span className="break-all font-mono">
-              {local
-                ? "Local Docker host"
-                : `${text(server.data, "user")}@${text(server.data, "host")}`}
-            </span>
-          </p>
+          <div className="flex min-w-0 flex-col gap-1">
+            <h2 className="wrap-anywhere text-sm font-semibold">
+              {server.name}
+            </h2>
+            <p className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
+              <Terminal className="mt-0.5 size-3.5 shrink-0" />
+              <span className="break-all font-mono">
+                {local
+                  ? "Local Docker host"
+                  : `${text(server.data, "user")}@${text(server.data, "host")}`}
+              </span>
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <StateBadge state={status} />
           <Badge variant="outline" className="gap-1.5 font-normal">
             {local ? (
               <Server className="size-3" />
@@ -94,7 +94,7 @@ export function ServerCard({ server }: ServerCardProps) {
         <>
           {admin && (
             <div className="flex flex-col gap-4 border-t p-5">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-4">
                 <ServerMetric label="CPU" value={latest?.cpu} icon={<Cpu />} />
                 <ServerMetric
                   label="Memory"

@@ -1,36 +1,48 @@
 import type { LucideIcon } from "lucide-react";
 
+import { ArrowUpRight } from "lucide-react";
 import { Link } from "react-router";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+
 export type OverviewMetricCardProps = {
   stat: {
     title: string;
     count: number;
     icon: LucideIcon;
-    detail: string;
-    path: string;
+    tone: string;
+    path?: string;
   };
 };
-export function OverviewMetricCard({ stat: s }: OverviewMetricCardProps) {
+export function OverviewMetricCard({ stat }: OverviewMetricCardProps) {
+  const content = (
+    <div className="flex h-full min-w-0 flex-col gap-2 p-4 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-3xl">
+          {stat.count}
+        </span>
+        <span
+          className={cn(
+            "flex size-8 shrink-0 items-center justify-center rounded-lg sm:size-9",
+            stat.tone,
+          )}
+        >
+          <stat.icon className="size-4 sm:size-[18px]" aria-hidden="true" />
+        </span>
+      </div>
+      <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-primary sm:text-[13px]">
+        {stat.title}
+        {stat.path && <ArrowUpRight className="size-3.5" aria-hidden="true" />}
+      </div>
+    </div>
+  );
+  if (!stat.path) return <div className="bg-card">{content}</div>;
   return (
-    <Link to={s.path}>
-      <Card className="gap-0 shadow-none transition-colors hover:border-primary/40">
-        <CardHeader className="flex items-center justify-between pb-3">
-          <CardTitle className="text-xs font-medium text-muted-foreground">
-            {s.title}
-          </CardTitle>
-          <s.icon className="size-4 text-muted-foreground" />
-        </CardHeader>
-        <CardContent>
-          <div className="text-3xl font-semibold tracking-tight">
-            {s.count.toString().padStart(2, "0")}
-          </div>
-          <div className="mt-3 text-[11px] text-muted-foreground">
-            {s.detail}
-          </div>
-        </CardContent>
-      </Card>
+    <Link
+      to={stat.path}
+      className="group min-w-0 bg-card transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
+      {content}
     </Link>
   );
 }

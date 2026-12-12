@@ -23,17 +23,21 @@ export function AuthForm({ controller }: AuthFormProps) {
     controller.derived;
   const { changeField, submit } = controller.handlers;
   return (
-    <Card className="w-full max-w-md border-none bg-transparent shadow-none">
+    <Card className="w-full min-w-0 max-w-md border-none bg-transparent shadow-none">
       <CardHeader className="px-0">
         <div className="mb-7 flex items-center gap-2 lg:hidden">
           <Anchor className="size-6 text-primary" />
           <span className="text-xl font-semibold">shipyard.</span>
         </div>
-        <div className="mb-4 flex size-11 items-center justify-center rounded-xl border bg-card">
+        <div className="mb-4 flex size-11 items-center justify-center rounded-xl bg-accent">
           <LockKeyhole className="size-5 text-primary" />
         </div>
-        <CardTitle className="text-2xl tracking-tight">{title}</CardTitle>
-        <CardDescription className="mt-2">{description}</CardDescription>
+        <CardTitle className="text-2xl tracking-tight sm:text-3xl">
+          {title}
+        </CardTitle>
+        <CardDescription className="leading-relaxed">
+          {description}
+        </CardDescription>
       </CardHeader>
       <CardContent className="px-0">
         <form className="flex flex-col gap-5" onSubmit={submit}>

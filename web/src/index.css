@@ -115,69 +115,88 @@
   --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--primary);
-  --color-sidebar-primary-foreground: var(--primary-foreground);
-  --color-sidebar-accent: var(--accent);
-  --color-sidebar-accent-foreground: var(--accent-foreground);
-  --color-sidebar-border: var(--border);
-  --color-sidebar-ring: var(--ring);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-console: var(--console);
+  --color-console-foreground: var(--console-foreground);
+  --color-console-muted: var(--console-muted);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-destructive-foreground: var(--destructive-foreground);
 }
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
-  --background: #f7f8f6;
-  --foreground: #1b261f;
+  --background: #f5f7fa;
+  --foreground: #152338;
   --card: #fff;
-  --card-foreground: #1b261f;
+  --card-foreground: var(--foreground);
   --popover: #fff;
-  --popover-foreground: #1b261f;
-  --primary: #38694a;
+  --popover-foreground: var(--foreground);
+  --primary: #087568;
   --primary-foreground: #fff;
-  --secondary: #edf1eb;
-  --secondary-foreground: #35463a;
-  --muted: #f0f2ee;
-  --muted-foreground: #748078;
-  --accent: #e8efe5;
-  --accent-foreground: #284831;
-  --destructive: #b63c42;
-  --border: #e1e6de;
-  --input: #dbe1d7;
-  --ring: #67866c;
-  --chart-1: #73965f;
-  --chart-2: #aebf86;
-  --chart-3: #9caa9a;
-  --chart-4: #c6b486;
-  --chart-5: #75859e;
-  --sidebar: #f0f3ee;
-  --sidebar-foreground: #48564b;
-  --scrollbar-thumb: #b1bcb0;
-  --scrollbar-hover: #7b907c;
+  --secondary: #eaf0f5;
+  --secondary-foreground: #354961;
+  --muted: #eff3f7;
+  --muted-foreground: #58697e;
+  --accent: #e3f4f0;
+  --accent-foreground: #075e55;
+  --destructive: #bf3449;
+  --destructive-foreground: #fff;
+  --success: #13734e;
+  --warning: #945000;
+  --border: #dfe5ec;
+  --input: #c9d3df;
+  --ring: #0b887a;
+  --chart-1: var(--primary);
+  --chart-2: #7654c2;
+  --chart-3: #bd4277;
+  --chart-4: #b66a0c;
+  --chart-5: #4069ce;
+  --sidebar: #102337;
+  --sidebar-foreground: #c0cfde;
+  --sidebar-primary: #6ce5c4;
+  --sidebar-accent: #173f49;
+  --sidebar-border: #ffffff1a;
+  --console: #0b1522;
+  --console-foreground: #dbe6f2;
+  --console-muted: #91a6bf;
+  --scrollbar-thumb: #bdc9d6;
+  --scrollbar-hover: #8194ab;
   font-family:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
 }
 .dark {
-  --background: #111813;
-  --foreground: #e7ede5;
-  --card: #182019;
-  --card-foreground: #e7ede5;
-  --popover: #1c271e;
-  --popover-foreground: #e7ede5;
-  --primary: #a8c98f;
-  --primary-foreground: #18251a;
-  --secondary: #233025;
-  --secondary-foreground: #d3dfcc;
-  --muted: #202b22;
-  --muted-foreground: #98a694;
-  --accent: #2a382a;
-  --accent-foreground: #d8e8cf;
-  --destructive: #e37b7d;
-  --border: #2a372b;
-  --input: #364335;
-  --ring: #a8c98f;
-  --sidebar: #151d16;
-  --sidebar-foreground: #b5c2ad;
-  --scrollbar-thumb: #415442;
-  --scrollbar-hover: #6c8768;
+  color-scheme: dark;
+  --background: #0e1622;
+  --foreground: #e8eff8;
+  --card: #162131;
+  --popover: #1b293b;
+  --primary: #5cdec1;
+  --primary-foreground: #082e2b;
+  --secondary: #263549;
+  --secondary-foreground: #dae6f4;
+  --muted: #202e41;
+  --muted-foreground: #a0b2c8;
+  --accent: #193e41;
+  --accent-foreground: #90efda;
+  --destructive: #ff8998;
+  --destructive-foreground: #410d19;
+  --success: #6bdfaa;
+  --warning: #ffc16c;
+  --border: #2a394c;
+  --input: #41546b;
+  --ring: #5cdec1;
+  --chart-2: #b9a0ff;
+  --chart-3: #f489bd;
+  --chart-4: #f4b461;
+  --chart-5: #88aaff;
+  --sidebar: #0b1421;
+  --sidebar-accent: #13373c;
+  --scrollbar-thumb: #41546b;
+  --scrollbar-hover: #687f9a;
 }
 @layer base {
   * {
@@ -216,8 +235,8 @@
     touch-action: manipulation;
   }
   ::selection {
-    background: #c6d9b8;
-    color: #203222;
+    background: var(--primary);
+    color: var(--primary-foreground);
   }
 }
 @media (forced-colors: active) {
@@ -240,10 +259,6 @@
 [data-slot="input"][type="number"]::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
-}
-.grid-dots {
-  background-image: radial-gradient(var(--border) 1px, transparent 1px);
-  background-size: 18px 18px;
 }
 .xterm {
   padding: 14px;

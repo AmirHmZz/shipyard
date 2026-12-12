@@ -14,35 +14,34 @@ export function OverviewSummary({
   previews,
 }: OverviewSummaryProps) {
   return (
-    <div className="mb-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="mb-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-xs md:grid-cols-4">
       {[
         {
           title: "Projects",
           count: projects,
           icon: Layers3,
-          detail: "Organized, from the start",
+          tone: "bg-primary/10 text-primary",
           path: "/projects",
         },
         {
           title: "Applications",
           count: apps,
           icon: Box,
-          detail: "Dockerfile & Compose",
+          tone: "bg-chart-5/10 text-chart-5",
           path: "/projects",
         },
         {
-          title: "Connected servers",
+          title: "Servers",
           count: servers,
           icon: Server,
-          detail: "Independent Docker hosts",
+          tone: "bg-chart-2/10 text-chart-2",
           path: "/servers",
         },
         {
           title: "Preview environments",
           count: previews,
           icon: GitBranch,
-          detail: "A space for every pull request",
-          path: "/previews",
+          tone: "bg-chart-4/10 text-chart-4",
         },
       ].map((s) => (
         <OverviewMetricCard key={s.title} stat={s} />

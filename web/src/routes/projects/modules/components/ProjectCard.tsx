@@ -1,4 +1,4 @@
-import { MoreHorizontal, Trash2 } from "lucide-react";
+import { Layers3, MoreHorizontal, Trash2 } from "lucide-react";
 import { Link } from "react-router";
 
 import type { Resource } from "@/lib/api/types";
@@ -14,6 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ago } from "@/lib/format";
 import { useSortableResourceCard } from "@/lib/hooks/useSortableResourceCard";
 
 export type ProjectCardProps = {
@@ -36,11 +37,23 @@ export function ProjectCard({
     <Card
       ref={ref}
       data-card-id={p.id}
-      className="group relative min-w-0 gap-0 py-0 shadow-none transition-colors hover:border-primary/40 focus-within:border-primary/40"
+      className="group relative min-w-0 gap-0 py-0 transition-colors hover:border-primary/40 focus-within:border-primary/40"
     >
-      <CardContent className="p-5">
-        <div className="mb-4 flex items-center justify-between">
+      <CardContent className="p-4 sm:p-5">
+        <div className="flex items-center gap-3">
           <ResourceLogo resource={p} reorderHandle={handle} />
+          <div className="min-w-0 flex-1">
+            <Link
+              className="block truncate text-sm font-semibold after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring group-hover:text-primary"
+              title={p.name}
+              to={`/projects/${p.id}`}
+            >
+              {p.name}
+            </Link>
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              {resourceIndex.byId.get(p.teamId || "")?.name}
+            </p>
+          </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -75,22 +88,16 @@ export function ProjectCard({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <Link
-          className="font-medium after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring group-hover:text-primary"
-          to={`/projects/${p.id}`}
-        >
-          {p.name}
-        </Link>
-        <p className="mt-2 text-xs text-muted-foreground">
-          {resourceIndex.byId.get(p.teamId || "")?.name}
-        </p>
         {!!p.data.deleting && (
           <Badge variant="secondary" className="mt-2">
             {p.data.deletionError ? "Cleanup failed" : "Deleting…"}
           </Badge>
         )}
-        <div className="mt-4 border-t pt-3 text-xs text-muted-foreground">
-          {environmentCount} environments
+        <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3 text-xs text-muted-foreground">
+          <Layers3 aria-hidden="true" className="size-3.5" />
+          {environmentCount}{" "}
+          {environmentCount === 1 ? "environment" : "environments"}
+          <span className="ml-auto">{ago(p.updatedAt)}</span>
         </div>
       </CardContent>
     </Card>

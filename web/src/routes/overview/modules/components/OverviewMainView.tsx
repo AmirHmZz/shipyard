@@ -1,4 +1,4 @@
-import { ArrowRight, Plus, TerminalSquare } from "lucide-react";
+import { ArrowRight, GitBranch, Plus } from "lucide-react";
 import { Link } from "react-router";
 
 import { FlushCard } from "@/components/FlushCard";
@@ -6,7 +6,6 @@ import { ResourceEditor } from "@/components/resource-editor";
 import { Empty, ErrorState, Loading, PageHeader } from "@/components/Shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 import { useOverviewPage } from "../hooks";
 import { OverviewGettingStarted } from "./OverviewGettingStarted";
@@ -31,17 +30,7 @@ export function OverviewMainView() {
   if (resources.error) return <ErrorState error={resources.error} />;
   return (
     <>
-      <PageHeader
-        eyebrow="Workspace"
-        title="A clear view of what’s shipping."
-        description="Your applications, infrastructure, and latest releases in one place."
-      >
-        <Button variant="outline" asChild>
-          <Link to="/deployments">
-            <TerminalSquare />
-            Deployment history
-          </Link>
-        </Button>
+      <PageHeader title="A clear view of what’s shipping.">
         <Button
           disabled={!rows.some((r) => r.kind === "team" && r.canWrite)}
           onClick={createProject}
@@ -59,12 +48,12 @@ export function OverviewMainView() {
       {!apps.length && (
         <OverviewGettingStarted rows={rows} openEditor={openEditor} />
       )}
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm font-semibold">
-          Your projects{" "}
-          <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="flex items-center gap-2 font-semibold tracking-tight">
+          Your projects
+          <Badge variant="secondary" className="tabular-nums">
             {projects.length}
-          </span>
+          </Badge>
         </h2>
         <Button variant="ghost" size="sm" asChild>
           <Link to="/projects">
@@ -74,13 +63,13 @@ export function OverviewMainView() {
         </Button>
       </div>
       {projects.length ? (
-        <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {projects.slice(0, 6).map((p) => (
             <OverviewProjectCard key={p.id} project={p} index={index} />
           ))}
         </div>
       ) : (
-        <div className="mb-8">
+        <div className="mb-6">
           <Empty
             title="Room for your next idea"
             description="Projects keep your applications, environments, and team access together."
@@ -94,21 +83,20 @@ export function OverviewMainView() {
         </div>
       )}
       <FlushCard>
-        <CardHeader className="flex items-center justify-between border-b py-5">
-          <CardTitle className="text-sm">Recent deployments</CardTitle>
-          <Badge variant="outline" className="font-mono text-[10px]">
-            LIVE HISTORY
-          </Badge>
-        </CardHeader>
-        <CardContent className="p-0">
-          <RecentDeploymentContent deployments={deployments} rows={rows} />
-        </CardContent>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
+          <h2 className="flex items-center gap-2 font-semibold tracking-tight">
+            <GitBranch className="size-4 text-primary" aria-hidden="true" />
+            Recent deployments
+          </h2>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/deployments">
+              Deployment history
+              <ArrowRight />
+            </Link>
+          </Button>
+        </div>
+        <RecentDeploymentContent deployments={deployments} rows={rows} />
       </FlushCard>
-      <div className="mt-7 flex items-center gap-2 text-[11px] text-muted-foreground">
-        <span className="size-1.5 rounded-full bg-primary" />
-        Shipyard control plane{" "}
-        <span className="ml-auto font-mono">BUILT TO SHIP</span>
-      </div>
       <ResourceEditor
         open={!!editor}
         onOpenChange={handleEditorOpenChange}

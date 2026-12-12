@@ -37,9 +37,9 @@ export function McpAccess() {
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <Card className="gap-4 bg-linear-to-br from-primary/6 via-card to-card px-4 py-5 shadow-none sm:px-6">
+      <Card className="gap-4 px-4 py-5 sm:px-6">
         <div className="flex min-w-0 items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <Cable className="size-5" aria-hidden="true" />
           </div>
           <div className="flex min-w-0 flex-col gap-1">

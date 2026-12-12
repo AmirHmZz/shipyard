@@ -27,9 +27,9 @@ export function useContainerTerminal(
       fontFamily: "Consolas,monospace",
       cursorBlink: true,
       theme: {
-        background: "#121a15",
-        foreground: "#d1dfc9",
-        cursor: "#a8c98f",
+        background: "#0b1522",
+        foreground: "#dbe6f2",
+        cursor: "#6ce5c4",
       },
       allowProposedApi: false,
     });

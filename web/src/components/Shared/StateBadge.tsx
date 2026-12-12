@@ -36,14 +36,19 @@ export function StateBadge({ state, className }: StateBadgeProps) {
     "retry_wait",
     "cancelling",
   ].includes(state || "");
-  let appearance = "bg-muted/60 text-muted-foreground";
+  let appearance = "border-transparent bg-muted text-muted-foreground";
+  if (pending) appearance = "border-warning/20 bg-warning/10 text-warning";
   if (failed)
     appearance = "border-destructive/20 bg-destructive/8 text-destructive";
-  if (healthy) appearance = "border-primary/20 bg-primary/8 text-primary";
+  if (healthy) appearance = "border-success/20 bg-success/8 text-success";
   return (
     <Badge
       variant="outline"
-      className={cn("gap-1.5 font-normal capitalize", appearance, className)}
+      className={cn(
+        "gap-1.5 rounded-full text-xs capitalize",
+        appearance,
+        className,
+      )}
     >
       {pending ? (
         <Spinner className="size-3" />

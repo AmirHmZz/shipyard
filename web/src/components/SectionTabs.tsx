@@ -67,7 +67,7 @@ export function SectionTabs({
             onMouseEnter={preload}
             onFocus={preload}
             className={cn(
-              "h-full min-h-10 justify-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs whitespace-normal text-muted-foreground hover:bg-muted data-[state=active]:border-primary/20 data-[state=active]:bg-primary/10 data-[state=active]:text-primary dark:data-[state=active]:border-primary/20 dark:data-[state=active]:bg-primary/10 dark:data-[state=active]:text-primary lg:text-sm",
+              "h-full min-h-10 justify-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs whitespace-normal hover:bg-muted data-[state=active]:bg-accent data-[state=active]:font-semibold data-[state=active]:text-accent-foreground lg:text-[13px]",
               !label && "capitalize",
             )}
           >

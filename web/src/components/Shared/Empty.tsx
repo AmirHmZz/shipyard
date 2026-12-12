@@ -13,13 +13,13 @@ export type EmptyProps = {
 
 export function Empty({ title, description, action, icon }: EmptyProps) {
   return (
-    <Card className="border-dashed bg-card/60 py-0 shadow-none">
-      <CardContent className="flex min-h-60 flex-col items-center justify-center p-8 text-center">
-        <div className="mb-4 flex size-12 items-center justify-center rounded-xl border bg-background text-muted-foreground">
+    <Card className="border-dashed border-input py-0 shadow-none">
+      <CardContent className="flex min-h-52 flex-col items-center justify-center px-5 py-8 text-center">
+        <div className="mb-4 flex size-12 items-center justify-center rounded-xl bg-accent text-accent-foreground">
           {icon || <Box className="size-5" />}
         </div>
-        <h3 className="font-medium">{title}</h3>
-        <p className="mt-2 mb-5 max-w-md text-sm leading-relaxed text-muted-foreground">
+        <h3 className="font-semibold tracking-tight">{title}</h3>
+        <p className="mt-1.5 max-w-md text-sm leading-relaxed text-muted-foreground not-last:mb-5">
           {description}
         </p>
         {action}

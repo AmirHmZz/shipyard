@@ -4,9 +4,9 @@ import { AuthForm } from "./AuthForm";
 export function Auth() {
   const controller = useAuthForm();
   return (
-    <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
+    <div className="grid min-h-dvh grid-cols-1 bg-card lg:grid-cols-[1fr_1.1fr]">
       <AuthBrand />
-      <div className="flex items-center justify-center p-6 sm:p-12">
+      <div className="flex min-w-0 items-center justify-center px-5 py-8 sm:p-12">
         <AuthForm controller={controller} />
       </div>
     </div>

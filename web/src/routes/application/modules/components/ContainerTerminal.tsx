@@ -71,14 +71,14 @@ export function ContainerTerminal({
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="bg-[#121a15] p-0">
+      <CardContent className="bg-console p-0">
         <div ref={host} className="h-[440px]" />
         {!connected && (
-          <p className="px-5 pb-5 font-mono text-xs text-[#7b9274]">
+          <p className="px-5 pb-5 font-mono text-xs text-console-muted">
             Select a container and connect to open its shell.
           </p>
         )}
-        <div className="border-t border-white/10 px-4 py-2 font-mono text-[10px] text-[#7b9274]">
+        <div className="border-t border-white/10 px-4 py-2 font-mono text-[10px] text-console-muted">
           {status.toUpperCase()}
         </div>
       </CardContent>

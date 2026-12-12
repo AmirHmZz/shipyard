@@ -28,23 +28,39 @@ export function ApplicationCard({
     <Card
       ref={ref}
       data-card-id={r.id}
-      className="relative min-w-0 py-0 shadow-none transition-colors hover:border-primary/40 focus-within:border-primary/40"
+      className="group relative min-w-0 py-0 transition-colors hover:border-primary/40 focus-within:border-primary/40"
     >
-      <CardContent className="p-5">
-        <div className="mb-5 flex items-center justify-between">
+      <CardContent className="p-4 sm:p-5">
+        <div className="flex items-center gap-3">
           <ResourceLogo resource={r} reorderHandle={handle} />
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold">
+              <Link
+                className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring group-hover:text-primary"
+                title={r.name}
+                to={`/applications/${r.id}`}
+              >
+                {r.name}
+              </Link>
+            </h3>
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              {text(r.data, "source") === "compose" ? (
+                "Direct Compose"
+              ) : (
+                <RepositoryName
+                  repository={text(r.data, "repository")}
+                  provider={text(
+                    resourceIndex.byId.get(text(r.data, "gitId"))?.data || {},
+                    "provider",
+                  )}
+                />
+              )}
+            </p>
+          </div>
           <Badge variant="secondary" className="font-mono text-[10px]">
             {text(r.data, "engine").toUpperCase()}
           </Badge>
         </div>
-        <h3 className="font-medium">
-          <Link
-            className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
-            to={`/applications/${r.id}`}
-          >
-            {r.name}
-          </Link>
-        </h3>
         {r.data.workload === "job" && (
           <Badge variant="outline" className="mt-2">
             Job
@@ -55,31 +71,20 @@ export function ApplicationCard({
             {r.data.deletionError ? "Cleanup failed" : "Deleting…"}
           </Badge>
         )}
-        <p className="mt-2 truncate text-xs text-muted-foreground">
-          {text(r.data, "source") === "compose" ? (
-            "Direct Compose"
-          ) : (
-            <RepositoryName
-              repository={text(r.data, "repository")}
-              provider={text(
-                resourceIndex.byId.get(text(r.data, "gitId"))?.data || {},
-                "provider",
-              )}
-            />
-          )}
-        </p>
-        <div className="mt-5 flex items-center justify-between border-t pt-4 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1.5">
+        <div className="mt-4 flex items-center justify-between gap-3 border-t pt-3 text-xs text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5">
             {text(r.data, "source") === "compose" ? (
-              <FileCode2 className="size-3" />
+              <FileCode2 className="size-3.5 shrink-0" />
             ) : (
-              <GitBranch className="size-3" />
+              <GitBranch className="size-3.5 shrink-0" />
             )}
-            {text(r.data, "source") === "compose"
-              ? "compose.yaml"
-              : text(r.data, "branch")}
+            <span className="truncate">
+              {text(r.data, "source") === "compose"
+                ? "compose.yaml"
+                : text(r.data, "branch")}
+            </span>
           </span>
-          <span>
+          <span className="max-w-1/2 truncate">
             {resourceIndex.byId.get(text(r.data, "serverId"))?.name || "Server"}
           </span>
         </div>

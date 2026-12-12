@@ -2,8 +2,8 @@ import type { MouseEvent } from "react";
 
 import type { Resource } from "@/lib/api/types";
 
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 
 import { OverviewGettingStartedStep } from "./OverviewGettingStartedStep";
 
@@ -19,17 +19,17 @@ export function OverviewGettingStarted({
     {
       kind: "team",
       label: "Create a team",
-      detail: "Give your projects a home.",
+      detail: "Manage project access.",
     },
     {
       kind: "server",
       label: "Connect a server",
-      detail: "A standalone Docker host, over SSH.",
+      detail: "Add a Docker host over SSH.",
     },
     {
       kind: "git",
       label: "Connect your repository",
-      detail: "Bring GitHub or Gitea aboard.",
+      detail: "Link GitHub or Gitea.",
     },
     {
       kind: "project",
@@ -42,6 +42,7 @@ export function OverviewGettingStarted({
     done: rows.some((resource) => resource.kind === step.kind),
     number: index + 1,
   }));
+  const completed = progress.filter((step) => step.done).length;
   function handleStepClick(event: MouseEvent<HTMLDivElement>) {
     if (!(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>(
@@ -52,27 +53,25 @@ export function OverviewGettingStarted({
     if (button.dataset.overviewKind) openEditor(button.dataset.overviewKind);
   }
   return (
-    <Card className="mb-8 overflow-hidden border-primary/15 bg-gradient-to-br from-primary/8 via-card to-card py-0 shadow-none">
-      <CardContent className="grid gap-8 p-7 md:grid-cols-[1fr_1.3fr]">
-        <div>
-          <Badge
-            className="mb-5 border-primary/20 bg-primary/5 font-mono text-[10px] tracking-wider text-primary"
-            variant="outline"
-          >
-            LET’S GET YOU SHIPPING
-          </Badge>
-          <h2 className="max-w-xs text-2xl leading-tight font-medium tracking-tight">
-            Your next release
-            <br />
-            starts here.
+    <Card className="mb-6 py-0">
+      <CardContent className="grid items-center gap-5 p-5 xl:grid-cols-[1fr_2fr] xl:gap-8">
+        <div className="flex flex-col gap-2">
+          <h2 className="text-lg font-semibold tracking-tight">
+            Set up your workspace
           </h2>
-          <p className="mt-4 max-w-xs text-sm leading-6 text-muted-foreground">
-            Connect your infrastructure, bring a repository, and deploy.
-            Shipyard takes care of the route from there.
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Connect a server and repository, then create a project for your
+            first deployment.
           </p>
-          <div className="mt-6 inline-flex items-center gap-2 text-xs text-primary">
-            <span className="size-1.5 rounded-full bg-primary" />
-            No clusters to manage.
+          <div className="mt-2 flex items-center gap-3">
+            <Progress
+              aria-label="Workspace setup"
+              className="h-1.5 bg-muted"
+              value={(100 * completed) / progress.length}
+            />
+            <span className="shrink-0 text-xs font-medium text-primary">
+              {completed} of {progress.length} complete
+            </span>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2" onClick={handleStepClick}>

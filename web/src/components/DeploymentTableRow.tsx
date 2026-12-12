@@ -26,10 +26,10 @@ export function DeploymentTableRow({
       <TableCell>
         <Link
           to={`/applications/${d.applicationId}`}
-          className="flex items-center gap-3 font-medium"
+          className="flex items-center gap-3 font-medium hover:text-primary"
         >
-          <div className="flex size-8 items-center justify-center rounded-lg border bg-muted/40">
-            <Box className="size-4 text-muted-foreground" />
+          <div className="flex size-8 items-center justify-center rounded-lg bg-accent">
+            <Box className="size-4 text-accent-foreground" />
           </div>
           {applicationName}
         </Link>
@@ -44,7 +44,7 @@ export function DeploymentTableRow({
       </TableCell>
       <TableCell className="font-mono text-xs text-muted-foreground">
         {d.commit ? (
-          <span className="flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1">
             <GitBranch className="size-3" />
             {d.commit.startsWith("compose:") ? d.commit : d.commit.slice(0, 8)}
           </span>
