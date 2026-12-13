@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0] (2026-12-13)
+
+### Features
+
+- Create named jobs from the Jobs tab on a service application's page, including apps deployed directly from a Docker image with Compose. Run jobs on demand or on a cron schedule and inspect their run history and logs.
+- Run commands in fresh containers using the current deployment's image, environment, private networks, and mounted volumes, even while the app is stopped. Different jobs can run in parallel. If app replicas use different volumes for the same mount, configure a shared volume before running the job.
+- Deploys and rollbacks cancel active jobs before switching releases. Manual starts are blocked during the switch and due scheduled runs are marked skipped. New runs use the newly current release.
+
+### Upgrade Notes
+
+- Upgrading from 1.0.0 applies database migration 016. Existing standalone Job settings and history are preserved.
+
 ## [1.0.0] (2026-12-12)
 
 ### Features
