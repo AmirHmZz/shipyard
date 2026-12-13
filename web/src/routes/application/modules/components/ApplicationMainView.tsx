@@ -27,6 +27,7 @@ import { DeleteDeployment } from "./DeleteDeployment";
 import { JobOverview } from "./JobOverview";
 import { JobRuns } from "./JobRuns";
 import { JobSchedule } from "./JobSchedule";
+import { ServiceJobs } from "./ServiceJobs";
 import { LogStream } from "./Streams";
 
 const ContainerTerminal = lazy(() =>
@@ -155,6 +156,17 @@ export function ApplicationMainView() {
             </TabsContent>
           </>
         )}
+        {app.data.workload !== "job" &&
+          !app.data.previewOf &&
+          tab === "jobs" && (
+            <TabsContent value="jobs">
+              <ServiceJobs
+                key={app.id}
+                app={app}
+                prepared={!!runtime.data?.releaseId}
+              />
+            </TabsContent>
+          )}
         <TabsContent value="resources">
           <ConfigurationGuard className="max-w-none">
             <ApplicationResourceLimits app={app} />

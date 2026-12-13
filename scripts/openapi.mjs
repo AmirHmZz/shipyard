@@ -73,6 +73,13 @@ const schemas = {
     nextDue: nullable(str),
     upcoming: { type: "array", items: str },
   }),
+  ServiceJob: object({
+    id: str,
+    version: { type: "integer", minimum: 0 },
+    name: str,
+    service: str,
+    command: { type: "array", minItems: 1, items: str },
+  }),
   JobSettingsInput: input(
     {
       version: { type: "integer", minimum: 0 },
@@ -1786,6 +1793,31 @@ add(
   ref("DeleteJobRunsInput"),
 );
 add(
+  "/applications/{id}/jobs",
+  "get",
+  "List named jobs and deployed services for a service application",
+  object({
+    items: { type: "array", items: ref("ServiceJob") },
+    services: { type: "array", items: str },
+  }),
+);
+add(
+  "/applications/{id}/jobs",
+  "put",
+  "Create or edit a service application job; omit id to create",
+  ref("ServiceJob"),
+  input(
+    {
+      id: str,
+      version: { type: "integer", minimum: 0 },
+      name: str,
+      service: str,
+      command: { type: "array", minItems: 1, items: str },
+    },
+    ["name", "command"],
+  ),
+);
+add(
   "/applications/{id}/job-settings",
   "get",
   "Job policy and schedule; optional cron/timezone query previews occurrences",
@@ -1807,7 +1839,7 @@ add(
 add(
   "/applications/{id}/runs",
   "post",
-  "Run the latest prepared Job release",
+  "Run the currently deployed release for the selected job",
   ref("JobRun"),
   input({ idempotencyKey: str }, []),
 );
@@ -1838,6 +1870,8 @@ paths["/applications/{id}/runs/{runId}/events"].get.responses[200] = {
   content: { "text/event-stream": { schema: str } },
 };
 for (const [path, name] of [
+  ["/applications/{id}/runs", "jobId"],
+  ["/applications/{id}/job-settings", "jobId"],
   ["/applications/{id}/runs", "before"],
   ["/applications/{id}/job-settings", "cron"],
   ["/applications/{id}/job-settings", "timezone"],
@@ -1846,6 +1880,16 @@ for (const [path, name] of [
   paths[path].get.parameters.push({
     in: "query",
     name,
+    required: false,
+    schema: str,
+  });
+for (const [path, method] of [
+  ["/applications/{id}/job-settings", "put"],
+  ["/applications/{id}/runs", "post"],
+])
+  paths[path][method].parameters.push({
+    in: "query",
+    name: "jobId",
     required: false,
     schema: str,
   });

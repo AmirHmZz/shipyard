@@ -9,14 +9,15 @@ import type { JobSettings } from "../generics/jobs";
 import { jobPolicyFormSchema } from "../generics/jobs";
 import { usePreviewJobSchedule } from "./usePreviewJobSchedule";
 import { useSaveJobSettings } from "./useSaveJobSettings";
-export function useJobScheduleForm(id: string, initial: JobSettings) {
+export function useJobScheduleForm(id: string, initial: JobSettings, job = "") {
   const [baseline, setBaseline] = useState(initial);
-  const save = useSaveJobSettings(id);
+  const save = useSaveJobSettings(id, job);
   const [previewInput, setPreviewInput] = useState({ cron: "", timezone: "" });
   const preview = usePreviewJobSchedule(
     id,
     previewInput.cron,
     previewInput.timezone,
+    job,
   );
   const timezone = baseline.version
     ? baseline.timezone

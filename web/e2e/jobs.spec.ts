@@ -4,8 +4,9 @@ import { expect, test } from "@playwright/test";
 
 import { buildInfoFixture } from "./build-info";
 
-async function jobFixture(page: Page, canWrite = true) {
+async function jobFixture(page: Page, canWrite = true, workload = "job") {
   const writes: { path: string; body: Record<string, unknown> }[] = [];
+  let serviceJobs: Record<string, unknown>[] = [];
   let policy = {
     version: 1,
     enabled: false,
@@ -50,7 +51,7 @@ async function jobFixture(page: Page, canWrite = true) {
     };
   }
   const app = resource("app", "application", "environment", {
-    workload: "job",
+    workload,
     source: "compose",
     engine: "compose",
     jobService: "task",
@@ -100,12 +101,24 @@ async function jobFixture(page: Page, canWrite = true) {
     if (path.endsWith("/runtime"))
       return route.fulfill({
         json: {
-          status: "prepared",
+          status: workload === "job" ? "prepared" : "stopped",
           releaseId: "current-release",
           containers: [],
           targets: [],
         },
       });
+    if (path.endsWith("/jobs")) {
+      if (request.method() === "PUT") {
+        const body = request.postDataJSON();
+        writes.push({ path, body });
+        const job = { ...body, id: "refresh", version: 1 };
+        serviceJobs = [job];
+        return route.fulfill({ json: job });
+      }
+      return route.fulfill({
+        json: { items: serviceJobs, services: ["task"] },
+      });
+    }
     if (path.endsWith("/job-settings")) {
       if (request.method() === "PUT") {
         const body = request.postDataJSON();
@@ -215,6 +228,48 @@ async function jobFixture(page: Page, canWrite = true) {
     },
   };
 }
+
+test("image-backed service app configures and runs a job from its app tab", async ({
+  page,
+}) => {
+  const fixture = await jobFixture(page, true, "service");
+  await page.goto("/applications/app");
+  const jobsTab = page
+    .getByRole("tablist", { name: "Application sections" })
+    .getByRole("tab", { name: /^jobs$/i });
+  await jobsTab.click();
+  await expect(
+    page.getByRole("link", { name: "Jobs", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "New job" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Refresh catalogue");
+  await page.getByLabel("Executable").fill("sh");
+  await page.getByLabel("Arguments, one per line").fill("-c\necho ready");
+  await page.getByRole("button", { name: "Save job" }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Job", exact: true }),
+  ).toHaveValue("refresh");
+  await expect
+    .poll(() => fixture.writes)
+    .toEqual([
+      expect.objectContaining({
+        body: expect.objectContaining({
+          service: "task",
+          command: ["sh", "-c", "echo ready"],
+        }),
+      }),
+    ]);
+  const queued = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      request.method() === "POST" &&
+      url.pathname.endsWith("/runs") &&
+      url.searchParams.get("jobId") === "refresh"
+    );
+  });
+  await page.getByRole("button", { name: "Run now" }).click();
+  await queued;
+});
 
 test("Jobs show prepared status and hide service-only controls", async function overview({
   page,

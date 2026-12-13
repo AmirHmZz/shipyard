@@ -4907,6 +4907,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/applications/{id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List named jobs and deployed services for a service application */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["ServiceJob"][];
+                            services: string[];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        /** Create or edit a service application job; omit id to create */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        id?: string;
+                        version?: number;
+                        name: string;
+                        service?: string;
+                        command: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceJob"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/applications/{id}/job-settings": {
         parameters: {
             query?: never;
@@ -4918,6 +5015,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    jobId?: string;
                     cron?: string;
                     timezone?: string;
                 };
@@ -4955,7 +5053,9 @@ export interface paths {
         /** Save Job policy with optimistic version checks */
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    jobId?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -5009,6 +5109,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    jobId?: string;
                     before?: string;
                 };
                 header?: never;
@@ -5043,10 +5144,12 @@ export interface paths {
             };
         };
         put?: never;
-        /** Run the latest prepared Job release */
+        /** Run the currently deployed release for the selected job */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    jobId?: string;
+                };
                 header?: {
                     "Idempotency-Key"?: string;
                 };
@@ -6927,6 +7030,13 @@ export interface components {
             retryDelaySeconds: number;
             nextDue: string | null;
             upcoming: string[];
+        };
+        ServiceJob: {
+            id: string;
+            version: number;
+            name: string;
+            service: string;
+            command: string[];
         };
         JobSettingsInput: {
             version: number;

@@ -111,11 +111,22 @@ func (e *Engine) CreateJob(ctx context.Context, r *model.Release, run model.JobR
 	if err := json.Unmarshal([]byte(r.Compose), &cfg); err != nil {
 		return err
 	}
-	if err := JobCompose(*r, cfg); err != nil {
-		return err
+	attached := !r.App.IsJob()
+	var name string
+	var service map[string]any
+	if attached {
+		var err error
+		name, service, err = e.serviceJobCompose(ctx, *r, run, a, cfg)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := JobCompose(*r, cfg); err != nil {
+			return err
+		}
+		name = r.App.JobTarget()
+		service = cfg["services"].(map[string]any)[name].(map[string]any)
 	}
-	name := r.App.JobTarget()
-	service := cfg["services"].(map[string]any)[name].(map[string]any)
 	if err := e.prepareJobVolumes(ctx, *r, cfg); err != nil {
 		return err
 	}
@@ -128,11 +139,16 @@ func (e *Engine) CreateJob(ctx context.Context, r *model.Release, run model.JobR
 	labels["shipyard.release"] = r.ID
 	labels["shipyard.run"] = run.ID
 	labels["shipyard.attempt"] = fmt.Sprint(a.Number)
+	if attached {
+		labels["shipyard.role"] = "job"
+	}
 	service["labels"] = labels
 	if hostname := r.App.Networking[name].Hostname; hostname != "" {
 		service["hostname"] = hostname
 	}
-	if networks, ok := cfg["networks"].(map[string]any); ok {
+	if attached {
+		escapeJobComposeValues(cfg)
+	} else if networks, ok := cfg["networks"].(map[string]any); ok {
 		for key, raw := range networks {
 			n, _ := raw.(map[string]any)
 			external, _ := n["external"].(bool)
@@ -203,6 +219,7 @@ type JobContainer struct {
 	} `json:"Config"`
 	State struct {
 		Status     string
+		Error      string
 		ExitCode   int
 		StartedAt  string
 		FinishedAt string

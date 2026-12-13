@@ -1,6 +1,18 @@
 # Job applications
 
-Choose **Job** when creating an application for a task that runs to completion. Workload type cannot be changed afterward. Existing applications remain Services, including services with `restart: "no"`.
+Choose **Job** when creating a standalone application for a task that runs to completion. Workload type cannot be changed afterward. Existing applications remain Services, including services with `restart: "no"`.
+
+## Jobs on service applications
+
+Open **Jobs** on the application page to add a named job to a service app, including an app deployed from an image using Direct Compose. Choose a source service when the deployment contains several services. Enter the executable and each argument separately. Shipyard runs the executable directly. Enter an explicit shell as the executable when the command needs shell features.
+
+Use **Run now** or enable a cron schedule and timezone. Each run starts a fresh container with the selected service's image, environment, private networks, and volume mounts from the current release. Service containers can stay stopped. If replicas use different volumes at the same mount path, configure a shared volume before running the job.
+
+Different jobs can run in parallel. Each job allows one active run at a time. Deploys and rollbacks cancel active runs and wait for cleanup before changing the release. Manual starts are blocked during the switch, and scheduled occurrences are recorded as skipped. Subsequent runs use the newly current release.
+
+Service app jobs require schema 16. The migration preserves standalone Job settings and history.
+
+## Standalone Job releases
 
 Jobs accept Git-backed Dockerfiles, Git-backed Compose, and direct Compose. Dockerfile Jobs execute the image's entrypoint and command. Compose Jobs execute exactly the selected service; dependencies are not started or pulled. Keep databases and other persistent services in separate applications. Public routes, published ports, fixed addresses, replicas, previews, and Fresh deploy are unavailable.
 

@@ -37,14 +37,16 @@ func scanJobSettings(row pgx.Row) (model.JobSettings, error) {
 
 const jobSettingsColumns = "version,enabled,cron,timezone,timeout_seconds,retries,retry_delay_seconds,next_due"
 
-func (s *Store) JobSettings(ctx context.Context, app string) (model.JobSettings, error) {
-	p, err := scanJobSettings(s.Pool.QueryRow(ctx, "SELECT "+jobSettingsColumns+" FROM job_settings WHERE app_id=$1", app))
-	if errors.Is(err, pgx.ErrNoRows) {
+func (s *Store) JobSettings(ctx context.Context, app string, jobIDs ...string) (model.JobSettings, error) {
+	job := jobScope(app, jobIDs)
+	p, err := scanJobSettings(s.Pool.QueryRow(ctx, "SELECT "+jobSettingsColumns+" FROM job_settings WHERE app_id=$1 AND job_id=$2", app, job))
+	if job == app && errors.Is(err, pgx.ErrNoRows) {
 		return model.DefaultJobSettings(), nil
 	}
 	return p, err
 }
-func (s *Store) SaveJobSettings(ctx context.Context, app string, p model.JobSettings) (model.JobSettings, error) {
+func (s *Store) SaveJobSettings(ctx context.Context, app string, p model.JobSettings, jobIDs ...string) (model.JobSettings, error) {
+	job := jobScope(app, jobIDs)
 	if err := p.Validate(); err != nil {
 		return p, err
 	}
@@ -53,7 +55,7 @@ func (s *Store) SaveJobSettings(ctx context.Context, app string, p model.JobSett
 		return p, err
 	}
 	defer tx.Rollback(ctx)
-	if err = lockJobApp(ctx, tx, app); err != nil {
+	if err = lockJobApp(ctx, tx, app, job == app); err != nil {
 		return p, err
 	}
 	if p.Enabled {
@@ -71,8 +73,11 @@ func (s *Store) SaveJobSettings(ctx context.Context, app string, p model.JobSett
 		next := schedule.Next(time.Now())
 		p.NextDue = &next
 	}
+	if p.Version == 0 && job != app {
+		return p, ErrConflict
+	}
 	if p.Version == 0 {
-		tag, e := tx.Exec(ctx, "INSERT INTO job_settings(app_id,enabled,cron,timezone,timeout_seconds,retries,retry_delay_seconds,next_due) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING", app, p.Enabled, p.Cron, p.Timezone, p.TimeoutSeconds, p.Retries, p.RetryDelaySeconds, p.NextDue)
+		tag, e := tx.Exec(ctx, "INSERT INTO job_settings(app_id,job_id,enabled,cron,timezone,timeout_seconds,retries,retry_delay_seconds,next_due) VALUES($1,$1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING", app, p.Enabled, p.Cron, p.Timezone, p.TimeoutSeconds, p.Retries, p.RetryDelaySeconds, p.NextDue)
 		err = e
 		if err == nil && tag.RowsAffected() != 1 {
 			return p, ErrConflict
@@ -81,12 +86,12 @@ func (s *Store) SaveJobSettings(ctx context.Context, app string, p model.JobSett
 			return p, err
 		}
 		var version int64
-		err = tx.QueryRow(ctx, "SELECT version FROM job_settings WHERE app_id=$1", app).Scan(&version)
+		err = tx.QueryRow(ctx, "SELECT version FROM job_settings WHERE app_id=$1 AND job_id=$1", app).Scan(&version)
 		if version != 1 {
 			return p, ErrConflict
 		}
 	} else {
-		tag, e := tx.Exec(ctx, "UPDATE job_settings SET version=version+1,enabled=$2,cron=$3,timezone=$4,timeout_seconds=$5,retries=$6,retry_delay_seconds=$7,next_due=$8,checked_at=now() WHERE app_id=$1 AND version=$9", app, p.Enabled, p.Cron, p.Timezone, p.TimeoutSeconds, p.Retries, p.RetryDelaySeconds, p.NextDue, p.Version)
+		tag, e := tx.Exec(ctx, "UPDATE job_settings SET version=version+1,enabled=$2,cron=$3,timezone=$4,timeout_seconds=$5,retries=$6,retry_delay_seconds=$7,next_due=$8,checked_at=now() WHERE app_id=$1 AND version=$9 AND job_id=$10", app, p.Enabled, p.Cron, p.Timezone, p.TimeoutSeconds, p.Retries, p.RetryDelaySeconds, p.NextDue, p.Version, job)
 		if e != nil {
 			return p, e
 		}
@@ -101,7 +106,7 @@ func (s *Store) SaveJobSettings(ctx context.Context, app string, p model.JobSett
 	p.Preview(time.Now())
 	return p, tx.Commit(ctx)
 }
-func lockJobApp(ctx context.Context, tx pgx.Tx, app string) error {
+func lockJobApp(ctx context.Context, tx pgx.Tx, app string, standalone ...bool) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('resource-tree',0))"); err != nil {
 		return err
 	}
@@ -123,8 +128,8 @@ func lockJobApp(ctx context.Context, tx pgx.Tx, app string) error {
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
-	if !a.IsJob() {
-		return errors.New("Job application required")
+	if a.PreviewOf != "" || (len(standalone) != 0 && standalone[0] != a.IsJob()) {
+		return errors.New("Application does not support this job operation")
 	}
 	var deleting bool
 	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM resources WHERE (id=$1 OR id=$2) AND data->>'deleting'='true')", app, a.ServerID).Scan(&deleting); err != nil {
@@ -135,17 +140,18 @@ func lockJobApp(ctx context.Context, tx pgx.Tx, app string) error {
 	}
 	return nil
 }
-func (s *Store) QueueJobRun(ctx context.Context, app, actor, key string) (model.JobRun, error) {
+func (s *Store) QueueJobRun(ctx context.Context, app, actor, key string, jobIDs ...string) (model.JobRun, error) {
+	job := jobScope(app, jobIDs)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return model.JobRun{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = lockJobApp(ctx, tx, app); err != nil {
+	if err = lockJobApp(ctx, tx, app, job == app); err != nil {
 		return model.JobRun{}, err
 	}
 	if key != "" {
-		key = "manual:" + app + ":" + key
+		key = "manual:" + job + ":" + key
 		var id string
 		err = tx.QueryRow(ctx, "SELECT id FROM job_runs WHERE dedupe=$1", key).Scan(&id)
 		if err == nil {
@@ -155,32 +161,59 @@ func (s *Store) QueueJobRun(ctx context.Context, app, actor, key string) (model.
 			return model.JobRun{}, err
 		}
 	}
-	p, err := scanJobSettings(tx.QueryRow(ctx, "SELECT "+jobSettingsColumns+" FROM job_settings WHERE app_id=$1", app))
-	if errors.Is(err, pgx.ErrNoRows) {
+	p, err := scanJobSettings(tx.QueryRow(ctx, "SELECT "+jobSettingsColumns+" FROM job_settings WHERE app_id=$1 AND job_id=$2", app, job))
+	if job == app && errors.Is(err, pgx.ErrNoRows) {
 		p = model.DefaultJobSettings()
 	} else if err != nil {
 		return model.JobRun{}, err
 	}
-	run, err := insertJobRun(ctx, tx, app, actor, key, "manual", p, false)
+	run, err := insertJobRun(ctx, tx, app, job, actor, key, "manual", p, false, nil)
 	if err != nil {
 		return run, err
 	}
 	return run, tx.Commit(ctx)
 }
-func insertJobRun(ctx context.Context, tx pgx.Tx, app, actor, key, trigger string, p model.JobSettings, skip bool) (model.JobRun, error) {
-	r := model.JobRun{ID: uuid.NewString(), AppID: app, Actor: actor, State: "queued", Trigger: trigger, Policy: p, CreatedAt: time.Now(), Attempts: []model.JobAttempt{}}
+func insertJobRun(ctx context.Context, tx pgx.Tx, app, job, actor, key, trigger string, p model.JobSettings, skip bool, due *time.Time) (model.JobRun, error) {
+	r := model.JobRun{ID: uuid.NewString(), AppID: app, JobID: job, Actor: actor, State: "queued", Trigger: trigger, Policy: p, CreatedAt: time.Now(), Attempts: []model.JobAttempt{}}
+	if job != app {
+		var command []byte
+		if err := tx.QueryRow(ctx, "SELECT service,command FROM job_settings WHERE app_id=$1 AND job_id=$2", app, job).Scan(&r.Service, &command); err != nil {
+			return r, err
+		}
+		if err := json.Unmarshal(command, &r.Command); err != nil {
+			return r, err
+		}
+		var switching bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM deployments WHERE app_id=$1
+			AND job_switch_started_at IS NOT NULL AND
+			(state IN ('queued','building','deploying') OR $2::timestamptz BETWEEN job_switch_started_at AND updated_at))`, app, due).Scan(&switching); err != nil {
+			return r, err
+		}
+		if switching {
+			if trigger == "manual" {
+				return r, ErrJobReleaseSwitch
+			}
+			skip = true
+			r.Error = "Skipped: application is switching releases"
+		}
+	}
 	err := tx.QueryRow(ctx, "SELECT release_id FROM app_runtime WHERE app_id=$1", app).Scan(&r.ReleaseID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, errors.New("deploy an application release before running the job")
+	}
 	if err != nil {
-		return r, errors.New("deploy a Job release before running it")
+		return r, err
 	}
 	var active string
-	err = tx.QueryRow(ctx, "SELECT id FROM job_runs WHERE app_id=$1 AND (state IN "+ActiveJobStates+" OR cleanup_pending)", app).Scan(&active)
+	err = tx.QueryRow(ctx, "SELECT id FROM job_runs WHERE app_id=$1 AND COALESCE(job_id,app_id)=$2 AND (state IN "+ActiveJobStates+" OR cleanup_pending)", app, job).Scan(&active)
 	if err == nil {
 		if trigger == "manual" {
 			return r, &JobBusyError{active}
 		}
 		skip = true
-		r.Error = "Skipped: another run is active"
+		if r.Error == "" {
+			r.Error = "Skipped: another run is active"
+		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return r, err
 	}
@@ -192,21 +225,25 @@ func insertJobRun(ctx context.Context, tx pgx.Tx, app, actor, key, trigger strin
 		}
 	}
 	policy, _ := json.Marshal(p)
-	_, err = tx.Exec(ctx, "INSERT INTO job_runs(id,app_id,release_id,state,trigger,actor,dedupe,policy,finished_at,error) VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10)", r.ID, app, r.ReleaseID, r.State, trigger, actor, key, policy, r.FinishedAt, r.Error)
+	command, _ := json.Marshal(r.Command)
+	_, err = tx.Exec(ctx, "INSERT INTO job_runs(id,app_id,release_id,state,trigger,actor,dedupe,policy,finished_at,error,job_id,service,command) VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,NULLIF($11,$2),$12,$13)", r.ID, app, r.ReleaseID, r.State, trigger, actor, key, policy, r.FinishedAt, r.Error, job, r.Service, command)
 	if err == nil && !skip {
 		_, err = tx.Exec(ctx, "INSERT INTO jobs(id,kind,resource_id,payload,dedupe) VALUES($1,'job-reconcile',$2,jsonb_build_object('runId',$3::text),$4)", "job-reconcile-"+r.ID, app, r.ID, "job-run:"+r.ID)
 	}
 	return r, err
 }
 
-const runColumns = "id,app_id,release_id,state,trigger,actor,policy,created_at,finished_at,retry_at,error,cleanup_pending"
+const runColumns = "id,app_id,release_id,state,trigger,actor,policy,created_at,finished_at,retry_at,error,cleanup_pending,COALESCE(job_id,app_id),service,command"
 
 func scanJobRun(row pgx.Row) (model.JobRun, error) {
 	var r model.JobRun
-	var policy []byte
-	err := row.Scan(&r.ID, &r.AppID, &r.ReleaseID, &r.State, &r.Trigger, &r.Actor, &policy, &r.CreatedAt, &r.FinishedAt, &r.RetryAt, &r.Error, &r.CleanupPending)
+	var policy, command []byte
+	err := row.Scan(&r.ID, &r.AppID, &r.ReleaseID, &r.State, &r.Trigger, &r.Actor, &policy, &r.CreatedAt, &r.FinishedAt, &r.RetryAt, &r.Error, &r.CleanupPending, &r.JobID, &r.Service, &command)
 	if err == nil {
 		err = json.Unmarshal(policy, &r.Policy)
+	}
+	if err == nil {
+		err = json.Unmarshal(command, &r.Command)
 	}
 	r.Attempts = []model.JobAttempt{}
 	return r, err
@@ -239,8 +276,9 @@ func readJobRun(ctx context.Context, reader interface {
 }
 
 // JobRuns includes one lookahead row when there is another page.
-func (s *Store) JobRuns(ctx context.Context, app, before string) ([]model.JobRun, error) {
-	rows, err := s.Pool.Query(ctx, "SELECT "+runColumns+" FROM job_runs WHERE app_id=$1 AND ($2='' OR (created_at,id)<(SELECT created_at,id FROM job_runs WHERE id=$2 AND app_id=$1)) ORDER BY created_at DESC,id DESC LIMIT $3", app, before, JobRunPageSize+1)
+func (s *Store) JobRuns(ctx context.Context, app, before string, jobIDs ...string) ([]model.JobRun, error) {
+	job := jobScope(app, jobIDs)
+	rows, err := s.Pool.Query(ctx, "SELECT "+runColumns+" FROM job_runs WHERE app_id=$1 AND COALESCE(job_id,app_id)=$4 AND ($2='' OR (created_at,id)<(SELECT created_at,id FROM job_runs WHERE id=$2 AND app_id=$1 AND COALESCE(job_id,app_id)=$4)) ORDER BY created_at DESC,id DESC LIMIT $3", app, before, JobRunPageSize+1, job)
 	if err != nil {
 		return nil, err
 	}
@@ -255,9 +293,10 @@ func (s *Store) JobRuns(ctx context.Context, app, before string) ([]model.JobRun
 	}
 	return out, rows.Err()
 }
-func (s *Store) ActiveJobRun(ctx context.Context, app string) (*model.JobRun, error) {
+func (s *Store) ActiveJobRun(ctx context.Context, app string, jobIDs ...string) (*model.JobRun, error) {
+	job := jobScope(app, jobIDs)
 	var id string
-	err := s.Pool.QueryRow(ctx, "SELECT id FROM job_runs WHERE app_id=$1 AND (state IN "+ActiveJobStates+" OR cleanup_pending)", app).Scan(&id)
+	err := s.Pool.QueryRow(ctx, "SELECT id FROM job_runs WHERE app_id=$1 AND COALESCE(job_id,app_id)=$2 AND (state IN "+ActiveJobStates+" OR cleanup_pending)", app, job).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -300,14 +339,15 @@ func (s *Store) CancelJobRun(ctx context.Context, app, id string) error {
 
 // DispatchJobSchedules atomically advances cursors and reserves execution slots.
 func (s *Store) DispatchJobSchedules(ctx context.Context, startup bool) error {
-	rows, err := s.Pool.Query(ctx, "SELECT app_id FROM job_settings WHERE enabled")
+	rows, err := s.Pool.Query(ctx, "SELECT app_id,job_id FROM job_settings WHERE enabled")
 	if err != nil {
 		return err
 	}
-	ids := []string{}
+	type scheduleID struct{ app, job string }
+	ids := []scheduleID{}
 	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
+		var id scheduleID
+		if err = rows.Scan(&id.app, &id.job); err != nil {
 			rows.Close()
 			return err
 		}
@@ -318,23 +358,24 @@ func (s *Store) DispatchJobSchedules(ctx context.Context, startup bool) error {
 	if err != nil {
 		return err
 	}
-	for _, app := range ids {
-		if err = s.dispatchJobSchedule(ctx, app, startup); err != nil && !errors.Is(err, ErrDeleting) {
-			return err
+	var failures []error
+	for _, id := range ids {
+		if err = s.dispatchJobSchedule(ctx, id.app, id.job, startup); err != nil && !errors.Is(err, ErrDeleting) {
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
-func (s *Store) dispatchJobSchedule(ctx context.Context, app string, startup bool) error {
+func (s *Store) dispatchJobSchedule(ctx context.Context, app, job string, startup bool) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err = lockJobApp(ctx, tx, app); err != nil {
+	if err = lockJobApp(ctx, tx, app, job == app); err != nil {
 		return err
 	}
-	p, err := scanJobSettings(tx.QueryRow(ctx, "SELECT "+jobSettingsColumns+" FROM job_settings WHERE app_id=$1 AND enabled FOR UPDATE", app))
+	p, err := scanJobSettings(tx.QueryRow(ctx, "SELECT "+jobSettingsColumns+" FROM job_settings WHERE app_id=$1 AND job_id=$2 AND enabled FOR UPDATE", app, job))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -343,12 +384,12 @@ func (s *Store) dispatchJobSchedule(ctx context.Context, app string, startup boo
 	}
 	now := time.Now()
 	var checked time.Time
-	if err = tx.QueryRow(ctx, "SELECT checked_at FROM job_settings WHERE app_id=$1", app).Scan(&checked); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT checked_at FROM job_settings WHERE app_id=$1 AND job_id=$2", app, job).Scan(&checked); err != nil {
 		return err
 	}
 	if p.NextDue != nil && !p.NextDue.After(now) {
-		key := fmt.Sprintf("schedule:%s:%d:%d", app, p.Version, p.NextDue.Unix())
-		if _, err = insertJobRun(ctx, tx, app, "scheduler", key, "schedule", p, startup || now.Sub(checked) > 75*time.Second); err != nil {
+		key := fmt.Sprintf("schedule:%s:%d:%d", job, p.Version, p.NextDue.Unix())
+		if _, err = insertJobRun(ctx, tx, app, job, "scheduler", key, "schedule", p, startup || now.Sub(checked) > 75*time.Second, p.NextDue); err != nil {
 			return err
 		}
 		schedule, e := p.Schedule()
@@ -358,7 +399,7 @@ func (s *Store) dispatchJobSchedule(ctx context.Context, app string, startup boo
 		next := schedule.Next(now)
 		p.NextDue = &next
 	}
-	_, err = tx.Exec(ctx, "UPDATE job_settings SET next_due=$2,checked_at=$3 WHERE app_id=$1", app, p.NextDue, now)
+	_, err = tx.Exec(ctx, "UPDATE job_settings SET next_due=$2,checked_at=$3 WHERE app_id=$1 AND job_id=$4", app, p.NextDue, now, job)
 	if err != nil {
 		return err
 	}

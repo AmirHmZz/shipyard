@@ -14,8 +14,12 @@ import type { JobSettings } from "../generics/jobs";
 
 import { useJobScheduleForm } from "../hooks/useJobScheduleForm";
 
-export type JobScheduleFormProps = { app: Resource; initial: JobSettings };
-export function JobScheduleForm({ app, initial }: JobScheduleFormProps) {
+export type JobScheduleFormProps = {
+  app: Resource;
+  initial: JobSettings;
+  job?: string;
+};
+export function JobScheduleForm({ app, initial, job }: JobScheduleFormProps) {
   const {
     baseline,
     saved,
@@ -26,7 +30,7 @@ export function JobScheduleForm({ app, initial }: JobScheduleFormProps) {
     previewActive,
     timezone,
     submit,
-  } = useJobScheduleForm(app.id, initial);
+  } = useJobScheduleForm(app.id, initial, job);
   const previewSettings = previewActive ? preview.data : undefined;
   const occurrences = previewSettings?.upcoming ?? saved.upcoming;
   const occurrenceTimezone =

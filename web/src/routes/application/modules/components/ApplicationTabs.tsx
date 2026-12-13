@@ -50,6 +50,7 @@ export function ApplicationTabs({
           { value: "schedule", icon: Clock },
         ]
       : [{ value: "domains", icon: Globe2 }]),
+    ...(!job && !preview ? [{ value: "jobs", icon: ListChecks }] : []),
     { value: "resources", icon: SlidersHorizontal },
     ...(!job && !preview ? [{ value: "automation", icon: Clock }] : []),
     { value: "variables", icon: SlidersHorizontal },

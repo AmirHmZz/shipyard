@@ -17,8 +17,8 @@ func (a *API) jobApplication(w http.ResponseWriter, r *http.Request, write bool)
 		return app, false
 	}
 	spec, _ := model.Decode[model.App](app)
-	if app.Kind != "application" || !spec.IsJob() {
-		fail(w, 400, "Job application required")
+	if app.Kind != "application" || spec.PreviewOf != "" {
+		fail(w, 400, "Application does not support jobs")
 		return app, false
 	}
 	if write && !strings.HasSuffix(r.URL.Path, "/cancel") && (a.Store.Maintenance(r.Context()) || model.IsDeleting(app)) {
@@ -27,13 +27,30 @@ func (a *API) jobApplication(w http.ResponseWriter, r *http.Request, write bool)
 	}
 	return app, true
 }
+func jobRequestScope(w http.ResponseWriter, r *http.Request, app model.Resource) (string, bool) {
+	spec, _ := model.Decode[model.App](app)
+	job := r.URL.Query().Get("jobId")
+	if spec.IsJob() && job == "" {
+		return "", true
+	}
+	if !spec.IsJob() && job != "" && job != app.ID {
+		return job, true
+	}
+	fail(w, 400, "Select a job from this application")
+	return "", false
+}
+
 func (a *API) jobSettings(w http.ResponseWriter, r *http.Request) {
 	app, ok := a.jobApplication(w, r, r.Method != "GET")
 	if !ok {
 		return
 	}
+	job, ok := jobRequestScope(w, r, app)
+	if !ok {
+		return
+	}
 	if r.Method == "GET" {
-		p, err := a.Store.JobSettings(r.Context(), app.ID)
+		p, err := a.Store.JobSettings(r.Context(), app.ID, job)
 		if err != nil {
 			a.err(w, err)
 			return
@@ -58,7 +75,7 @@ func (a *API) jobSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, err.Error())
 		return
 	}
-	saved, err := a.Store.SaveJobSettings(r.Context(), app.ID, p)
+	saved, err := a.Store.SaveJobSettings(r.Context(), app.ID, p, job)
 	if err != nil {
 		if errors.Is(err, db.ErrConflict) {
 			a.err(w, err)
@@ -75,8 +92,12 @@ func (a *API) jobRuns(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	job, ok := jobRequestScope(w, r, app)
+	if !ok {
+		return
+	}
 	if r.Method == "GET" {
-		rows, err := a.Store.JobRuns(r.Context(), app.ID, r.URL.Query().Get("before"))
+		rows, err := a.Store.JobRuns(r.Context(), app.ID, r.URL.Query().Get("before"), job)
 		if err != nil {
 			a.err(w, err)
 			return
@@ -86,7 +107,7 @@ func (a *API) jobRuns(w http.ResponseWriter, r *http.Request) {
 			rows = rows[:db.JobRunPageSize]
 			next = rows[len(rows)-1].ID
 		}
-		active, err := a.Store.ActiveJobRun(r.Context(), app.ID)
+		active, err := a.Store.ActiveJobRun(r.Context(), app.ID, job)
 		if err != nil {
 			a.err(w, err)
 			return
@@ -108,7 +129,7 @@ func (a *API) jobRuns(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Idempotency key must be at most 200 bytes")
 		return
 	}
-	run, err := a.Store.QueueJobRun(r.Context(), app.ID, user(r).ID, key)
+	run, err := a.Store.QueueJobRun(r.Context(), app.ID, user(r).ID, key, job)
 	if err != nil {
 		var busy *db.JobBusyError
 		if errors.As(err, &busy) {

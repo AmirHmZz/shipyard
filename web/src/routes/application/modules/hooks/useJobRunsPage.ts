@@ -8,16 +8,16 @@ import { useCancelJobRun } from "./useCancelJobRun";
 import { useJobRun } from "./useJobRun";
 import { useJobRuns } from "./useJobRuns";
 import { useStartJobRun } from "./useStartJobRun";
-export function useJobRunsPage(id: string) {
+export function useJobRunsPage(id: string, job = "") {
   const [checked, setChecked] = useState<string[]>([]);
   const [deleting, setDeleting] = useState<string[]>([]);
   const [cursor, setCursor] = useState("");
   const [params, setParams] = useSearchParams();
   const selected = params.get("run") || "";
-  const runs = useJobRuns(id, cursor);
-  const latest = useJobRuns(id);
+  const runs = useJobRuns(id, cursor, job);
+  const latest = useJobRuns(id, "", job);
   const detail = useJobRun(id, selected);
-  const start = useStartJobRun(id);
+  const start = useStartJobRun(id, job);
   const cancel = useCancelJobRun(id);
   const active = latest.data?.activeRun;
   const retryIn = active?.retryAt

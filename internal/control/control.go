@@ -1045,6 +1045,9 @@ func (c *Controller) deploy(ctx context.Context, id string) (result error) {
 	if e = c.deploymentFence(ctx, id); e != nil {
 		return e
 	}
+	if e = c.switchServiceJobRelease(ctx, d.AppID, id); e != nil {
+		return e
+	}
 	if snapshot.Fresh {
 		if oldErr == nil && old.ServerID != r.ServerID {
 			return errors.New("Fresh deploy requires the active release to be on the selected server; deploy normally after changing servers")

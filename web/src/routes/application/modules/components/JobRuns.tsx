@@ -30,8 +30,8 @@ import { DeleteJobRuns } from "./DeleteJobRuns";
 import { JobRunRow } from "./JobRunRow";
 import { LogStream } from "./Streams";
 
-export type JobRunsProps = { app: Resource; prepared: boolean };
-export function JobRuns({ app, prepared }: JobRunsProps) {
+export type JobRunsProps = { app: Resource; prepared: boolean; job?: string };
+export function JobRuns({ app, prepared, job }: JobRunsProps) {
   const {
     checkedVisible,
     eligible,
@@ -55,7 +55,7 @@ export function JobRuns({ app, prepared }: JobRunsProps) {
     cancelRun,
     nextPage,
     firstPage,
-  } = useJobRunsPage(app.id);
+  } = useJobRunsPage(app.id, job);
   const canRun = app.canWrite && prepared && !active && !start.isPending;
   const allChecked =
     eligible.length > 0 && checkedVisible.length === eligible.length;

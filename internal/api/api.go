@@ -189,6 +189,8 @@ func (a *API) Router() http.Handler {
 			r.Get("/applications/{id}/automation/preview", a.automationPreview)
 			r.Get("/applications/{id}/resource-limits", a.resourceLimits)
 			r.Put("/applications/{id}/resource-limits", a.resourceLimits)
+			r.Get("/applications/{id}/jobs", a.serviceJobs)
+			r.Put("/applications/{id}/jobs", a.serviceJobs)
 			r.Get("/applications/{id}/job-settings", a.jobSettings)
 			r.Put("/applications/{id}/job-settings", a.jobSettings)
 			r.Get("/applications/{id}/runs", a.jobRuns)

@@ -1,5 +1,18 @@
 import * as z from "zod/mini";
 
+export const serviceJobSchema = z.object({
+  id: z.string(),
+  version: z.number(),
+  name: z.string().check(z.minLength(1), z.maxLength(100)),
+  service: z.string(),
+  command: z.array(z.string()).check(z.minLength(1)),
+});
+export const serviceJobsSchema = z.object({
+  items: z.array(serviceJobSchema),
+  services: z.array(z.string()),
+});
+export type ServiceJob = z.infer<typeof serviceJobSchema>;
+
 export const jobSettingsSchema = z.object({
   version: z.number(),
   enabled: z.boolean(),
@@ -70,14 +83,22 @@ export function activeJobRun(run: JobRun) {
 }
 export const jobKeys = {
   all: (id: string) => ["application-jobs", id],
-  settings: (id: string) => ["application-jobs", id, "settings"],
-  runs: (id: string, cursor = "") => ["application-jobs", id, "runs", cursor],
+  definitions: (id: string) => ["application-jobs", id, "definitions"],
+  settings: (id: string, job = "") => ["application-jobs", id, "settings", job],
+  runs: (id: string, cursor = "", job = "") => [
+    "application-jobs",
+    id,
+    "runs",
+    cursor,
+    job,
+  ],
   run: (id: string, run: string) => ["application-jobs", id, "run", run],
-  preview: (id: string, cron: string, timezone: string) => [
+  preview: (id: string, cron: string, timezone: string, job = "") => [
     "application-jobs",
     id,
     "preview",
     cron,
     timezone,
+    job,
   ],
 };

@@ -130,6 +130,46 @@ volumes:
 	if got := get(); got != "first/first" {
 		t.Fatal("initial image-only deployment", got)
 	}
+	serviceJob, err := c.Store.SaveServiceJob(ctx, app.ID, model.ServiceJob{
+		Name: "Inspect deployment", Service: "web",
+		Command: []string{"/bin/sh", "-ec", "printf 'job-env=%s job-volume=%s\n' \"$VERSION\" \"$(cat /state/marker)\"; wget -qO- http://web:8080/"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkServiceJob := func(releaseID, version string) {
+		t.Helper()
+		run, err := c.Store.QueueJobRun(ctx, app.ID, "operator", "", serviceJob.ID)
+		if err != nil || run.ReleaseID != releaseID {
+			t.Fatal(run, err)
+		}
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if err = c.reconcileJob(ctx, app.ID, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			run, err = c.Store.JobRun(ctx, app.ID, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !run.Active() && !run.CleanupPending {
+				events, err := c.Store.JobEvents(ctx, run.ID, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				logs := strings.Builder{}
+				for _, event := range events {
+					logs.WriteString(event.Message)
+				}
+				if run.State != "succeeded" || !strings.Contains(logs.String(), "job-env="+version+" job-volume=first") ||
+					!strings.Contains(logs.String(), version+"/first") {
+					t.Fatal(run.State, run.Error, logs.String())
+				}
+				return
+			}
+		}
+		t.Fatal("service job did not finish", run)
+	}
+	checkServiceJob(first.ReleaseID, "first")
 	source = strings.Replace(source, "VERSION: first", "VERSION: second", 1)
 	// Changing the application policy must not rewrite a retained legacy release.
 	spec.ReadinessMode = "container"
@@ -157,10 +197,29 @@ volumes:
 	if err != nil || secondRelease.App.ReadinessMode != "container" {
 		t.Fatal("queued policy was not retained", err)
 	}
-	run(first.ReleaseID)
+	checkServiceJob(secondRelease.ID, "second")
+	longJob, err := c.Store.SaveServiceJob(ctx, app.ID, model.ServiceJob{
+		Name: "Long job", Service: "web", Command: []string{"/bin/sleep", "120"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longRun, err := c.Store.QueueJobRun(ctx, app.ID, "operator", "", longJob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.reconcileJob(ctx, app.ID, longRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	rolledBack := run(first.ReleaseID)
+	longRun, err = c.Store.JobRun(ctx, app.ID, longRun.ID)
+	if err != nil || longRun.State != "cancelled" || longRun.CleanupPending {
+		t.Fatal("rollback left an active service job", longRun, err)
+	}
 	if got := get(); got != "first/first" {
 		t.Fatal("rollback changed source or volume", got)
 	}
+	checkServiceJob(rolledBack.ReleaseID, "first")
 	firstRelease, err := c.Store.Release(ctx, first.ReleaseID)
 	if err != nil {
 		t.Fatal(err)

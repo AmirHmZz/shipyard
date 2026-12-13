@@ -212,16 +212,20 @@ func (c *Controller) reconcileJob(ctx context.Context, app, id string) (result e
 	run.State = current.State
 	if container == nil {
 		if run.State == "cancelling" {
-			return c.finishJobAttempt(ctx, run, a, "cancelled", nil)
+			return c.finishJobAttempt(ctx, run, a, "cancelled", nil, "")
 		}
 		if a.State != "creating" {
-			return c.finishJobAttempt(ctx, run, a, "failed", nil)
+			return c.finishJobAttempt(ctx, run, a, "failed", nil, "Container disappeared; execution outcome is unknown")
 		}
 		allowed, err := c.Store.JobExecutionAllowed(ctx)
 		if err != nil || !allowed {
 			return err
 		}
 		if err = starter.CreateJob(ctx, &release, run, a); err != nil {
+			var invalid *deploy.JobConfigurationError
+			if errors.As(err, &invalid) {
+				return c.finishJobAttempt(ctx, run, a, "failed", nil, invalid.Error())
+			}
 			return err
 		}
 		container, err = engine.InspectJob(ctx, a)
@@ -231,26 +235,36 @@ func (c *Controller) reconcileJob(ctx context.Context, app, id string) (result e
 		if container == nil {
 			return errors.New("Job container creation could not be confirmed")
 		}
-		if err = c.recordApplicationVolumes(ctx, node, release); err != nil {
-			return err
+		if release.App.IsJob() {
+			if err = c.recordApplicationVolumes(ctx, node, release); err != nil {
+				return err
+			}
 		}
 	}
 	if container.State.Status == "created" {
 		if run.State == "cancelling" {
-			return c.finishJobAttempt(ctx, run, a, "cancelled", nil)
+			return c.finishJobAttempt(ctx, run, a, "cancelled", nil, "")
 		}
 		allowed, err := c.Store.JobExecutionAllowed(ctx)
 		if err != nil || !allowed {
 			return err
 		}
-		if err = c.prepareNetworks(ctx, &release, []model.NetworkContainer{{ID: container.ID, Service: release.App.JobTarget(), Replica: 1}}); err != nil {
-			return err
+		if release.App.IsJob() {
+			if err = c.prepareNetworks(ctx, &release, []model.NetworkContainer{{ID: container.ID, Service: release.App.JobTarget(), Replica: 1}}); err != nil {
+				return err
+			}
 		}
 		// This intent survives a lost start response; an exited container is never restarted.
 		if _, err = c.Store.Pool.Exec(ctx, "UPDATE job_attempts SET state='starting',started_at=NULL,deadline=NULL WHERE run_id=$1 AND number=$2", id, a.Number); err != nil {
 			return err
 		}
 		if err = starter.StartJob(ctx, release, a, container.ID); err != nil {
+			if !release.App.IsJob() {
+				actual, inspectErr := engine.InspectJob(ctx, a)
+				if inspectErr == nil && actual != nil && actual.ID == container.ID && actual.State.Status == "created" && actual.State.Error != "" {
+					return c.finishJobAttempt(ctx, run, a, "failed", nil, "Docker could not start the job command. Check the executable and its arguments.")
+				}
+			}
 			return err
 		}
 		return nil
@@ -334,9 +348,9 @@ func (c *Controller) reconcileJob(ctx context.Context, app, id string) (result e
 	if err = c.captureJobLogs(ctx, engine, release, run, a, true); err != nil {
 		return err
 	}
-	return c.finishJobAttempt(ctx, run, a, outcome, &exit)
+	return c.finishJobAttempt(ctx, run, a, outcome, &exit, "")
 }
-func (c *Controller) finishJobAttempt(ctx context.Context, r model.JobRun, a model.JobAttempt, state string, exit *int) error {
+func (c *Controller) finishJobAttempt(ctx context.Context, r model.JobRun, a model.JobAttempt, state string, exit *int, message string) error {
 	tx, err := c.Store.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -348,6 +362,7 @@ func (c *Controller) finishJobAttempt(ctx context.Context, r model.JobRun, a mod
 	}
 	if current == "cancelling" {
 		state = "cancelled"
+		message = ""
 	}
 	if _, err = tx.Exec(ctx, "UPDATE job_attempts SET state=$3,exit_code=$4,finished_at=now() WHERE run_id=$1 AND number=$2", r.ID, a.Number, state, exit); err != nil {
 		return err
@@ -356,12 +371,7 @@ func (c *Controller) finishJobAttempt(ctx context.Context, r model.JobRun, a mod
 	if exit != nil && (state == "failed" || state == "timed_out") && a.Number <= r.Policy.Retries {
 		_, err = tx.Exec(ctx, "UPDATE job_runs SET state='retry_wait',retry_at=now()+make_interval(secs=>$2),error='' WHERE id=$1", r.ID, r.Policy.RetryDelaySeconds)
 	} else {
-		_, err = tx.Exec(ctx, "UPDATE job_runs SET state=$2,finished_at=now(),retry_at=NULL,error=$3 WHERE id=$1", r.ID, state, func() string {
-			if exit == nil && state == "failed" {
-				return "Container disappeared; execution outcome is unknown"
-			}
-			return ""
-		}())
+		_, err = tx.Exec(ctx, "UPDATE job_runs SET state=$2,finished_at=now(),retry_at=NULL,error=$3 WHERE id=$1", r.ID, state, message)
 	}
 	if err != nil {
 		return err
@@ -507,7 +517,28 @@ func (c *Controller) notifyJobRun(ctx context.Context, resource model.Resource, 
 	return err
 }
 
-// cancelApplicationJobs is called under the application lock by deletion workers.
+var errApplicationJobsBusy = errors.New("waiting for Job cancellation and cleanup")
+
+func (c *Controller) switchServiceJobRelease(ctx context.Context, app, deployment string) error {
+	if err := c.Store.BeginJobReleaseSwitch(ctx, app, deployment); err != nil {
+		return err
+	}
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		err := c.cancelApplicationJobs(ctx, app)
+		if !errors.Is(err, errApplicationJobsBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+// cancelApplicationJobs is called under the application lock.
 func (c *Controller) cancelApplicationJobs(ctx context.Context, app string) error {
 	rows, err := c.Store.Pool.Query(ctx, "SELECT id FROM job_runs WHERE app_id=$1 AND (state IN "+db.ActiveJobStates+" OR cleanup_pending)", app)
 	if err != nil {
@@ -547,7 +578,7 @@ func (c *Controller) cancelApplicationJobs(ctx context.Context, app string) erro
 		return err
 	}
 	if busy {
-		return errors.New("waiting for Job cancellation and cleanup")
+		return errApplicationJobsBusy
 	}
 	return nil
 }

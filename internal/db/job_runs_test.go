@@ -14,9 +14,14 @@ import (
 
 func jobStoreFixture(t *testing.T) (*Store, model.Resource, model.Release) {
 	t.Helper()
+	return jobStoreFixtureFor(t, model.App{Workload: "job", Engine: "compose", JobService: "task"})
+}
+
+func jobStoreFixtureFor(t *testing.T, spec model.App) (*Store, model.Resource, model.Release) {
+	t.Helper()
 	s := testStore(t)
 	ctx := context.Background()
-	data, _ := json.Marshal(model.App{Workload: "job", Engine: "compose", JobService: "task"})
+	data, _ := json.Marshal(spec)
 	app, err := s.Save(ctx, "", model.ResourceInput{Kind: "application", Name: "job", Data: data})
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +30,7 @@ func jobStoreFixture(t *testing.T) (*Store, model.Resource, model.Release) {
 	if _, err = s.Pool.Exec(ctx, "INSERT INTO deployments(id,app_id,snapshot) VALUES($1,$2,$3)", d, app.ID, []byte{}); err != nil {
 		t.Fatal(err)
 	}
-	release := model.Release{ID: uuid.NewString(), AppID: app.ID, DeploymentID: d, App: model.App{Workload: "job"}}
+	release := model.Release{ID: uuid.NewString(), AppID: app.ID, DeploymentID: d, App: spec}
 	if err = s.SaveRelease(ctx, release); err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +38,92 @@ func jobStoreFixture(t *testing.T) (*Store, model.Resource, model.Release) {
 		t.Fatal(err)
 	}
 	return s, app, release
+}
+
+func TestServiceJobReleaseSwitchAndIndependentRunSlots(t *testing.T) {
+	s, app, release := jobStoreFixtureFor(t, model.App{Workload: "service", Source: "compose", Engine: "compose"})
+	ctx := context.Background()
+	refresh, err := s.SaveServiceJob(ctx, app.ID, model.ServiceJob{Name: "Refresh", Service: "api", Command: []string{"refresh", "--all"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, err := s.SaveServiceJob(ctx, app.ID, model.ServiceJob{Name: "Backup", Service: "api", Command: []string{"backup"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Pool.Exec(ctx, "UPDATE app_runtime SET status='stopped' WHERE app_id=$1", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.QueueJobRun(ctx, app.ID, "operator", "same-client-key", refresh.ID)
+	if err != nil || first.ReleaseID != release.ID || first.Command[0] != "refresh" {
+		t.Fatal(first, err)
+	}
+	second, err := s.QueueJobRun(ctx, app.ID, "operator", "same-client-key", backup.ID)
+	if err != nil || first.ID == second.ID {
+		t.Fatal(second, err)
+	}
+	if _, err = s.QueueJobRun(ctx, app.ID, "operator", "", refresh.ID); err == nil {
+		t.Fatal("overlapping run admitted")
+	}
+	settings, err := s.JobSettings(ctx, app.ID, refresh.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Enabled, settings.Cron = true, "* * * * *"
+	if _, err = s.SaveJobSettings(ctx, app.ID, settings, refresh.ID); err != nil {
+		t.Fatal(err)
+	}
+	next := release
+	next.ID = uuid.NewString()
+	next.DeploymentID = next.ID
+	if _, err = s.Pool.Exec(ctx, "INSERT INTO deployments(id,app_id,snapshot) VALUES($1,$2,$3)", next.ID, app.ID, []byte{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.BeginJobReleaseSwitch(ctx, app.ID, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.QueueJobRun(ctx, app.ID, "operator", "", backup.ID); !errors.Is(err, ErrJobReleaseSwitch) {
+		t.Fatal("manual start was not fenced", err)
+	}
+	if _, err = s.Pool.Exec(ctx, "UPDATE job_settings SET next_due=(SELECT job_switch_started_at FROM deployments WHERE id=$1) WHERE job_id=$2", next.ID, refresh.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []model.JobRun{first, second} {
+		if err = s.CancelJobRun(ctx, app.ID, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.SaveRelease(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Activate(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	// The switch can finish between scheduler polls. Its due occurrence is
+	// still skipped after the new release has become current.
+	if err = s.DispatchJobSchedules(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.JobRuns(ctx, app.ID, "", refresh.ID)
+	if err != nil || len(runs) != 2 || runs[0].State != "skipped" || runs[0].Error != "Skipped: application is switching releases" {
+		t.Fatal(runs, err)
+	}
+	newRun, err := s.QueueJobRun(ctx, app.ID, "operator", "", backup.ID)
+	if err != nil || newRun.ReleaseID != next.ID {
+		t.Fatal(newRun, err)
+	}
+	if err = ApplyMigrations(ctx, s.Pool, 15, true); err == nil {
+		t.Fatal("downgrade accepted while a service job was active")
+	}
+	if err = s.CancelJobRun(ctx, app.ID, newRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = ApplyMigrations(ctx, s.Pool, 15, true); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := s.Active(ctx, app.ID); err != nil || active.ID != next.ID {
+		t.Fatal("downgrade did not preserve the current service release", active.ID, err)
+	}
 }
 func TestJobSingleRunIdempotencyAndPolicySnapshot(t *testing.T) {
 	s, app, release := jobStoreFixture(t)

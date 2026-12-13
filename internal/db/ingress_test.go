@@ -12,7 +12,7 @@ import (
 func TestIngressMigrationAndTeamGrants(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
-	if err := ApplyMigrations(ctx, s.Pool, 14, false); err != nil {
+	if err := ApplyMigrations(ctx, s.Pool, 14, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Pool.Exec(ctx, `INSERT INTO resources(id,kind,name,team_id,parent_id,data) VALUES

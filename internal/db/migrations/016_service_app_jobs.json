@@ -1,0 +1,11 @@
+{
+  "name": "Service application jobs",
+  "up": {
+    "classification": "non-destructive",
+    "impact": "Add job definitions to service applications and preserve existing standalone job settings and runs."
+  },
+  "down": {
+    "classification": "destructive",
+    "impact": "Remove service application job definitions, schedules, and history. Standalone jobs are preserved. Active service jobs and pending cleanup block downgrade."
+  }
+}
