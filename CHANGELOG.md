@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.1] (2026-12-14)
+
+### Features
+
+- See each service application's jobs in a compact list with the source service, schedule, and latest result. Open a job to run it, edit it, or inspect its history and logs.
+- Manage named application jobs through MCP with the same actions available in the dashboard. Read job logs and follow a run to the deployment logs for its recorded release when retained.
+
+### Bug Fixes
+
+- Keep the desktop application menu visible while scrolling. On short screens, scroll the menu independently to reach every section.
+
+### Upgrade Notes
+
+- No additional database migration is required when upgrading from 1.1.0.
+
 ## [1.1.0] (2026-12-13)
 
 ### Features
