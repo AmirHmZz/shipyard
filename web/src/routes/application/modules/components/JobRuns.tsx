@@ -1,8 +1,11 @@
+import type { ReactNode } from "react";
+
 import {
   Activity,
   ChevronLeft,
   ChevronRight,
   ListChecks,
+  Pencil,
   Play,
   Trash2,
 } from "lucide-react";
@@ -30,8 +33,22 @@ import { DeleteJobRuns } from "./DeleteJobRuns";
 import { JobRunRow } from "./JobRunRow";
 import { LogStream } from "./Streams";
 
-export type JobRunsProps = { app: Resource; prepared: boolean; job?: string };
-export function JobRuns({ app, prepared, job }: JobRunsProps) {
+export type JobRunsProps = {
+  app: Resource;
+  prepared: boolean;
+  job?: string;
+  name?: string;
+  onEdit?: () => void;
+  children?: ReactNode;
+};
+export function JobRuns({
+  app,
+  prepared,
+  job,
+  name,
+  onEdit,
+  children,
+}: JobRunsProps) {
   const {
     checkedVisible,
     eligible,
@@ -75,14 +92,27 @@ export function JobRuns({ app, prepared, job }: JobRunsProps) {
         />
       )}
       <SettingsHeading
-        title="Run history"
-        description="Track executions, inspect logs, and rerun the latest deployed release."
+        title={name || "Run history"}
+        description={
+          name
+            ? undefined
+            : "Track executions, inspect logs, and rerun the latest deployed release."
+        }
         action={
-          <Button onClick={runNow} disabled={!canRun}>
-            {start.isPending ? <Spinner /> : <Play />}Run now
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {onEdit && (
+              <Button variant="outline" onClick={onEdit}>
+                <Pencil /> Edit job
+              </Button>
+            )}
+            <Button onClick={runNow} disabled={!canRun}>
+              {start.isPending ? <Spinner /> : <Play />}Run now
+            </Button>
+          </div>
         }
       />
+      {children}
+      {name && <h3 className="text-base font-semibold">Run history</h3>}
       {active && (
         <div
           role="status"

@@ -112,7 +112,15 @@ async function jobFixture(page: Page, canWrite = true, workload = "job") {
         const body = request.postDataJSON();
         writes.push({ path, body });
         const job = { ...body, id: "refresh", version: 1 };
-        serviceJobs = [job];
+        serviceJobs = [
+          {
+            ...job,
+            enabled: false,
+            cron: "",
+            timezone: "UTC",
+            lastRunState: "succeeded",
+          },
+        ];
         return route.fulfill({ json: job });
       }
       return route.fulfill({
@@ -247,8 +255,19 @@ test("image-backed service app configures and runs a job from its app tab", asyn
   await page.getByLabel("Arguments, one per line").fill("-c\necho ready");
   await page.getByRole("button", { name: "Save job" }).click();
   await expect(
-    page.getByRole("combobox", { name: "Job", exact: true }),
-  ).toHaveValue("refresh");
+    page.getByRole("heading", { name: "Refresh catalogue" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "All jobs" }).click();
+  const row = page.getByRole("row", { name: /Refresh catalogue/ });
+  await expect(row).toContainText("task");
+  await expect(row).toContainText("Manual");
+  await expect(row).toContainText(/succeeded/i);
+  await row.getByRole("button", { name: "Refresh catalogue" }).click();
+  await expect(page).toHaveURL(/job=refresh/);
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Refresh catalogue" }),
+  ).toBeVisible();
   await expect
     .poll(() => fixture.writes)
     .toEqual([
@@ -269,6 +288,28 @@ test("image-backed service app configures and runs a job from its app tab", asyn
   });
   await page.getByRole("button", { name: "Run now" }).click();
   await queued;
+});
+
+test("application sections stick and scroll independently on short desktop screens", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "desktop",
+    "The side menu is a desktop layout",
+  );
+  await page.setViewportSize({ width: 1440, height: 420 });
+  await jobFixture(page, true, "service");
+  await page.goto("/applications/app?tab=jobs");
+  await page.getByRole("button", { name: "New job" }).click();
+  const menu = page.getByRole("tablist", { name: "Application sections" });
+  await page.evaluate(() => window.scrollTo(0, 420));
+  await expect
+    .poll(() => menu.evaluate((node) => node.getBoundingClientRect().top))
+    .toBeCloseTo(80, 0);
+  await menu.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(menu.getByRole("tab", { name: /^terminal$/i })).toBeInViewport();
 });
 
 test("Jobs show prepared status and hide service-only controls", async function overview({

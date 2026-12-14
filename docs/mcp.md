@@ -31,6 +31,7 @@ Native dashboard ingress handles HTTPS automatically. With a separately managed 
 | `list_applications`    | Find applications and jobs by name, project, or environment.                                                              |
 | `list_deployments`     | Find deployments by project, app, status, or date.                                                                        |
 | `list_job_runs`        | Find runs by project, job, status, or date. See retry attempts and exit codes.                                            |
+| `get_job_run`          | Inspect a run, its execution policy, attempts, and retained deployment.                                                   |
 | `read_deployment_logs` | Read retained build and deployment output.                                                                                |
 | `read_job_logs`        | Read retained job output, optionally for one attempt.                                                                     |
 | `read_runtime_logs`    | Read up to 200 lines from one container in the current release, subject to the output byte limit.                         |
@@ -46,6 +47,8 @@ Every MCP token can read runtime output in its selected projects. Shipyard masks
 | ------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_application_options`     | Read          | Find environments and team grants, including ingress IP resource IDs and their server IDs for route selection.                                        |
 | `get_application`              | Read          | Inspect the application, its routes, and current versions. Request a section for runtime, releases, resources, scheduling, networking, or monitoring. |
+| `list_application_jobs`        | Read          | List named jobs for a Service application, available source services, schedules, and latest run states.                                               |
+| `save_application_job`         | Configuration | Create or edit a named job in a Service application.                                                                                                  |
 | `create_application`           | Configuration | Create a Service or Job in an existing environment.                                                                                                   |
 | `update_application_settings`  | Configuration | Edit source, variables, Compose, limits, networking, published ports, automation, Job schedules, monitoring, logos, or ordering.                      |
 | `manage_application_route`     | Configuration | Create, update, or synchronize an application route.                                                                                                  |
@@ -57,5 +60,12 @@ Every MCP token can read runtime output in its selected projects. Shipyard masks
 Migration 014 leaves existing user-owned tokens read-only. Enable each required grant under **MCP access**. The token owner must still have write access, and platform-admin checks apply to the same operations as in the dashboard.
 
 Use a new UUID as `requestId` for each intended create, deployment, rollback, or manual Job run. Reuse it when retrying that action while its record is retained. After a start or restart timeout, inspect runtime state before retrying. Encrypted values and inline Compose are write-only through MCP.
+
+### Jobs inside a Service application
+
+1. Call `list_application_jobs` with `applicationId` to find job IDs and source services. Use `save_application_job` with `name`, `service`, and `command` (an executable and argument array). Supply a `requestId` on create, or the `jobId` and current `version` on edit.
+2. Read or save `jobSchedule` with `get_application` or `update_application_settings` and the `jobId`. For a schedule preview, pass `cron` and `timezone` to `get_application` without saving. Use the schedule's current version when saving.
+3. Use `control_application` with action `runJob`, the `jobId`, and a fresh `requestId` to run a job or run it again against the current release. Cancel by `runId` with action `cancelJob`. Delete eligible retained runs with `delete_application_resources`, target `jobRuns`, and `runIds`.
+4. Filter `list_job_runs` by `jobId` and use `get_job_run` or `read_job_logs` with `applicationId` and `runId`. When the run's release is retained, these tools return its `deploymentId`. Pass that ID to `read_deployment_logs` for build and deployment output.
 
 For creation, pass the environment ID, name, and application `data` fields. Use `secrets.compose` for inline Compose. To edit the base application, call `update_application_settings` with section `application`, the current version, and only the name, `data`, `variables`, or `secrets` you want to change. A supplied `data` field replaces that field's full value. For a dedicated section such as `networking`, use its dashboard settings fields and version.

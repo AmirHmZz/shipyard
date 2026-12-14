@@ -39,6 +39,14 @@ const ingressSelection = {
   },
 };
 
+const serviceJobProperties = {
+  id: str,
+  version: { type: "integer", minimum: 0 },
+  name: str,
+  service: str,
+  command: { type: "array", minItems: 1, items: str },
+};
+
 const schemas = {
   RouteRateLimit: object({
     path: {
@@ -73,12 +81,13 @@ const schemas = {
     nextDue: nullable(str),
     upcoming: { type: "array", items: str },
   }),
-  ServiceJob: object({
-    id: str,
-    version: { type: "integer", minimum: 0 },
-    name: str,
-    service: str,
-    command: { type: "array", minItems: 1, items: str },
+  ServiceJob: object(serviceJobProperties),
+  ServiceJobSummary: object({
+    ...serviceJobProperties,
+    enabled: bool,
+    cron: str,
+    timezone: str,
+    lastRunState: str,
   }),
   JobSettingsInput: input(
     {
@@ -117,6 +126,7 @@ const schemas = {
   }),
   JobRun: object({
     id: str,
+    jobId: str,
     applicationId: str,
     releaseId: str,
     state: {
@@ -1797,7 +1807,7 @@ add(
   "get",
   "List named jobs and deployed services for a service application",
   object({
-    items: { type: "array", items: ref("ServiceJob") },
+    items: { type: "array", items: ref("ServiceJobSummary") },
     services: { type: "array", items: str },
   }),
 );

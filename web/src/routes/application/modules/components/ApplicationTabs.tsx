@@ -66,5 +66,7 @@ export function ApplicationTabs({
           { value: "terminal", icon: Terminal, disabled: !app.canWrite },
         ]),
   ];
-  return <SectionTabs label="Application sections" tabs={tabs} {...props} />;
+  return (
+    <SectionTabs label="Application sections" sticky tabs={tabs} {...props} />
+  );
 }

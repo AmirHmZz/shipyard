@@ -222,7 +222,7 @@ func TestMCPAuthenticationAndScope(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 16 {
+	if err != nil || len(tools.Tools) != 19 {
 		t.Fatalf("cannot list all MCP tools: %+v %v", tools, err)
 	}
 	call := func(name string, input map[string]any, wantError bool) string {
@@ -261,6 +261,12 @@ func TestMCPAuthenticationAndScope(t *testing.T) {
 	jobs := call("list_job_runs", map[string]any{"since": "2020-01-01T00:00:00Z"}, false)
 	requireContains(jobs, run, "exitCode", "run=")
 	forbid(jobs, foreignRun)
+	requireContains(call("list_job_runs", map[string]any{"jobId": job, "applicationId": job}, false), run)
+	forbid(call("list_job_runs", map[string]any{"jobId": uuid.NewString()}, false), run)
+	requireContains(call("get_job_run", map[string]any{"applicationId": job, "runId": run}, false), run, "attempts")
+	call("get_job_run", map[string]any{"applicationId": other, "runId": foreignRun}, true)
+	call("list_application_jobs", map[string]any{"applicationId": app}, false)
+	call("list_application_jobs", map[string]any{"applicationId": other}, true)
 	deployPage := call("read_deployment_logs", map[string]any{"deploymentId": deployment, "limit": 1}, false)
 	requireContains(deployPage, "100% FAILURE", "nextAfter", "retentionDays")
 	forbid(deployPage, "100% retry failure")

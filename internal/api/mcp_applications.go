@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -54,8 +55,11 @@ func (a *API) mcpAppOptions(ctx context.Context, hash string, in mcpAppOptionsIn
 }
 
 type mcpAppDetailsInput struct {
-	ApplicationID string `json:"applicationId"`
-	Section       string `json:"section,omitempty" jsonschema:"Optional section: automation, jobSchedule, limits, networking, publishedPorts, monitoring, runtime, releases, volumes, services, or metrics"`
+	ApplicationID string  `json:"applicationId"`
+	Section       string  `json:"section,omitempty" jsonschema:"Optional section: automation, jobSchedule, limits, networking, publishedPorts, monitoring, runtime, releases, volumes, services, or metrics"`
+	JobID         string  `json:"jobId,omitempty" jsonschema:"Named service job ID for jobSchedule"`
+	Cron          *string `json:"cron,omitempty" jsonschema:"Preview this cron expression when reading jobSchedule"`
+	Timezone      string  `json:"timezone,omitempty" jsonschema:"IANA time zone for a schedule preview"`
 }
 
 type mcpAppDetailsOutput struct {
@@ -117,7 +121,18 @@ func (a *API) mcpAppDetails(ctx context.Context, hash string, in mcpAppDetailsIn
 		if err != nil {
 			return out, err
 		}
-		response := mcpInvokeHandler(ctx, owner, http.MethodGet, app.ID, "", nil, handler)
+		query := url.Values{}
+		if in.Section == "jobSchedule" {
+			if in.JobID != "" {
+				query.Set("jobId", in.JobID)
+				out.DashboardURL = mcpDashboardURL(a.canonicalOrigin(ctx), app.ID, "jobs", "job", in.JobID)
+			}
+			if in.Cron != nil {
+				query.Set("cron", *in.Cron)
+				query.Set("timezone", in.Timezone)
+			}
+		}
+		response := mcpInvokeHandler(ctx, owner, http.MethodGet, app.ID, "", query, nil, handler)
 		if err = mcpHandlerError(response.Code); err != nil {
 			return out, err
 		}
@@ -146,6 +161,7 @@ type mcpWriteResult struct {
 	DeploymentID  string `json:"deploymentId,omitempty"`
 	RunID         string `json:"runId,omitempty"`
 	JobID         string `json:"jobId,omitempty"`
+	ReleaseID     string `json:"releaseId,omitempty"`
 	Version       int    `json:"version,omitempty"`
 	Status        string `json:"status"`
 	DashboardURL  string `json:"dashboardUrl,omitempty"`
@@ -156,6 +172,7 @@ type mcpWriteOperation struct {
 	method, id, runID, appID, resultKind string
 	body                                 any
 	handler                              http.HandlerFunc
+	query                                url.Values
 }
 
 type mcpCommandResponse struct {
@@ -168,12 +185,16 @@ func (r *mcpCommandResponse) Header() http.Header         { return r.header }
 func (r *mcpCommandResponse) WriteHeader(status int)      { r.Code = status }
 func (r *mcpCommandResponse) Write(p []byte) (int, error) { return r.Body.Write(p) }
 
-func mcpInvokeHandler(ctx context.Context, owner model.User, method, id, runID string, body []byte, handler http.HandlerFunc) *mcpCommandResponse {
+func mcpInvokeHandler(ctx context.Context, owner model.User, method, id, runID string, query url.Values, body []byte, handler http.HandlerFunc) *mcpCommandResponse {
 	params := chi.NewRouteContext()
 	params.URLParams.Add("id", id)
 	params.URLParams.Add("runId", runID)
 	ctx = context.WithValue(context.WithValue(ctx, userKey, owner), chi.RouteCtxKey, params)
 	request, _ := http.NewRequestWithContext(ctx, method, "/internal/application-command", bytes.NewReader(body))
+	request.URL.RawQuery = query.Encode()
+	if method == http.MethodPost && runID != "" {
+		request.URL.Path += "/cancel"
+	}
 	request.Header.Set("Content-Type", "application/json")
 	response := &mcpCommandResponse{Code: http.StatusOK, header: make(http.Header)}
 	handler(response, request)
@@ -232,7 +253,7 @@ func (a *API) mcpWriteApplication(ctx context.Context, hash string, op mcpWriteO
 			return out, err
 		}
 	}
-	response := mcpInvokeHandler(ctx, owner, op.method, op.id, op.runID, body, op.handler)
+	response := mcpInvokeHandler(ctx, owner, op.method, op.id, op.runID, op.query, body, op.handler)
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
@@ -247,10 +268,11 @@ func (a *API) mcpWriteApplication(ctx context.Context, hash string, op mcpWriteO
 		return out, err
 	}
 	var result struct {
-		ID      string
-		State   string
-		JobID   string
-		Version int
+		ID        string
+		State     string
+		JobID     string
+		ReleaseID string
+		Version   int
 	}
 	// The HTTP handlers may return configuration, source or runtime diagnostics.
 	// Project only identifiers and state into a tool response.
@@ -272,7 +294,14 @@ func (a *API) mcpWriteApplication(ctx context.Context, hash string, op mcpWriteO
 		tab, key, value = "deployments", "deployment", result.ID
 	case "run":
 		out.RunID = result.ID
-		tab, key, value = "runs", "run", result.ID
+		out.ReleaseID = result.ReleaseID
+		out.DashboardURL = mcpJobDashboardURL(a.canonicalOrigin(ctx), out.ApplicationID, out.JobID, out.RunID)
+	case "job":
+		out.JobID = result.ID
+		tab, key, value = "jobs", "job", out.JobID
+	case "jobSchedule":
+		out.JobID = op.query.Get("jobId")
+		tab, key, value = "jobs", "job", out.JobID
 	case "route":
 		out.ResourceID = result.ID
 	}
@@ -282,7 +311,7 @@ func (a *API) mcpWriteApplication(ctx context.Context, hash string, op mcpWriteO
 	if op.access.Kind == "route" && out.ResourceID == "" {
 		out.ResourceID = op.access.TargetID
 	}
-	if out.ApplicationID != "" {
+	if out.ApplicationID != "" && out.DashboardURL == "" {
 		out.DashboardURL = mcpDashboardURL(a.canonicalOrigin(ctx), out.ApplicationID, tab, key, value)
 	}
 	credential, _ := ctx.Value(mcpTokenContextKey{}).(mcpCredential)
@@ -345,6 +374,7 @@ type mcpAppSettingsInput struct {
 	ApplicationID string         `json:"applicationId"`
 	Section       string         `json:"section" jsonschema:"application, compose, limits, networking, publishedPorts, automation, jobSchedule, monitoring, logo, removeLogo, or ordering"`
 	Version       int            `json:"version,omitempty"`
+	JobID         string         `json:"jobId,omitempty" jsonschema:"Named service job ID when saving jobSchedule"`
 	Settings      map[string]any `json:"settings" jsonschema:"Dashboard input fields for the selected section. For application, supply name, a data patch, variables or write-only secrets."`
 }
 
@@ -401,6 +431,10 @@ func (a *API) mcpAppSettings(ctx context.Context, hash string, in mcpAppSettings
 			method = http.MethodPost
 		}
 		op = mcpApplicationOperation(in.ApplicationID, db.MCPConfigure, method, settings, handler)
+		if in.Section == "jobSchedule" && in.JobID != "" {
+			op.query = url.Values{"jobId": {in.JobID}}
+			op.resultKind = "jobSchedule"
+		}
 	}
 	return a.mcpWriteApplication(ctx, hash, op)
 }
@@ -502,6 +536,7 @@ type mcpControlAppInput struct {
 	Action        string `json:"action" jsonschema:"start, stop, restart, rollback, approvePreview, runJob, or cancelJob"`
 	ReleaseID     string `json:"releaseId,omitempty"`
 	RunID         string `json:"runId,omitempty"`
+	JobID         string `json:"jobId,omitempty" jsonschema:"Named service job ID for runJob; omit for a standalone Job application"`
 	SHA           string `json:"sha,omitempty"`
 	RequestID     string `json:"requestId,omitempty" jsonschema:"Required for rollback and runJob; reuse this UUID when retrying"`
 }
@@ -520,12 +555,20 @@ func (a *API) mcpControlApp(ctx context.Context, hash string, in mcpControlAppIn
 	case "approvePreview":
 		op.handler, op.body = a.approvePreview, map[string]string{"sha": in.SHA}
 	case "runJob":
-		id, err := mcpRequestUUID(ctx, "runJob", in.ApplicationID, in.RequestID)
+		target := in.ApplicationID
+		if in.JobID != "" {
+			target += "/" + in.JobID
+			op.query = url.Values{"jobId": {in.JobID}}
+		}
+		id, err := mcpRequestUUID(ctx, "runJob", target, in.RequestID)
 		if err != nil {
 			return mcpWriteResult{}, err
 		}
 		op.handler, op.body, op.resultKind = a.jobRuns, map[string]string{"idempotencyKey": id}, "run"
 	case "cancelJob":
+		if uuid.Validate(in.RunID) != nil {
+			return mcpWriteResult{}, mcpInputError("A valid runId UUID is required")
+		}
 		op.handler, op.runID, op.resultKind, op.access.AllowMaintenance = a.jobRun, in.RunID, "run", true
 	default:
 		return mcpWriteResult{}, mcpInputError("Unknown application action")

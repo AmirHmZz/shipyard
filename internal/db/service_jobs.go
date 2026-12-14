@@ -20,17 +20,26 @@ func jobScope(app string, jobs []string) string {
 	return app
 }
 
-func (s *Store) ServiceJobs(ctx context.Context, app string) ([]model.ServiceJob, error) {
-	rows, err := s.Pool.Query(ctx, "SELECT job_id,version,name,service,command FROM job_settings WHERE app_id=$1 AND job_id<>app_id ORDER BY name,job_id", app)
+func (s *Store) ServiceJobs(ctx context.Context, app string) ([]model.ServiceJobSummary, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT j.job_id,j.version,j.name,j.service,j.command,j.enabled,j.cron,j.timezone,COALESCE(latest.state,'')
+		FROM job_settings j
+		LEFT JOIN LATERAL (
+			SELECT r.state FROM job_runs r
+			WHERE r.app_id=j.app_id AND COALESCE(r.job_id,r.app_id)=j.job_id
+			ORDER BY r.created_at DESC,r.id DESC LIMIT 1
+		) latest ON true
+		WHERE j.app_id=$1 AND j.job_id<>j.app_id ORDER BY j.name,j.job_id`, app)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	jobs := []model.ServiceJob{}
+	jobs := []model.ServiceJobSummary{}
 	for rows.Next() {
-		var job model.ServiceJob
+		var job model.ServiceJobSummary
 		var command []byte
-		if err := rows.Scan(&job.ID, &job.Version, &job.Name, &job.Service, &command); err != nil {
+		if err := rows.Scan(&job.ID, &job.Version, &job.Name, &job.Service, &command,
+			&job.Enabled, &job.Cron, &job.Timezone, &job.LastRunState); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(command, &job.Command); err != nil {
@@ -42,6 +51,10 @@ func (s *Store) ServiceJobs(ctx context.Context, app string) ([]model.ServiceJob
 }
 
 func (s *Store) SaveServiceJob(ctx context.Context, app string, job model.ServiceJob) (model.ServiceJob, error) {
+	return s.SaveServiceJobWithCreateID(ctx, app, job, "")
+}
+
+func (s *Store) SaveServiceJobWithCreateID(ctx context.Context, app string, job model.ServiceJob, createID string) (model.ServiceJob, error) {
 	job.Name = strings.TrimSpace(job.Name)
 	if job.Name == "" || len(job.Name) > 100 || len(job.Service) > 255 {
 		return job, errors.New("Enter a job name up to 100 bytes and a valid service name")
@@ -70,8 +83,21 @@ func (s *Store) SaveServiceJob(ctx context.Context, app string, job model.Servic
 		return job, err
 	}
 	if job.ID == "" {
-		job.ID = uuid.NewString()
-		err = tx.QueryRow(ctx, "INSERT INTO job_settings(app_id,job_id,name,service,command) VALUES($1,$2,$3,$4,$5) RETURNING version", app, job.ID, job.Name, job.Service, command).Scan(&job.Version)
+		job.ID = createID
+		if job.ID == "" {
+			job.ID = uuid.NewString()
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO job_settings(app_id,job_id,name,service,command)
+			VALUES($1,$2,$3,$4,$5) ON CONFLICT (job_id) DO NOTHING RETURNING version`,
+			app, job.ID, job.Name, job.Service, command).Scan(&job.Version)
+		if createID != "" && errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `SELECT name,service,command,version FROM job_settings
+				WHERE app_id=$1 AND job_id=$2 AND job_id<>app_id`, app, job.ID).
+				Scan(&job.Name, &job.Service, &command, &job.Version)
+			if err == nil {
+				err = json.Unmarshal(command, &job.Command)
+			}
+		}
 	} else {
 		err = tx.QueryRow(ctx, "UPDATE job_settings SET name=$3,service=$4,command=$5,version=version+1 WHERE app_id=$1 AND job_id=$2 AND version=$6 AND job_id<>app_id RETURNING version", app, job.ID, job.Name, job.Service, command, job.Version).Scan(&job.Version)
 		if errors.Is(err, pgx.ErrNoRows) {

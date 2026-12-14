@@ -64,6 +64,14 @@ type ServiceJob struct {
 	Command []string `json:"command"`
 }
 
+type ServiceJobSummary struct {
+	ServiceJob
+	Enabled      bool   `json:"enabled"`
+	Cron         string `json:"cron"`
+	Timezone     string `json:"timezone"`
+	LastRunState string `json:"lastRunState"`
+}
+
 func DefaultJobSettings() JobSettings {
 	return JobSettings{Version: 0, Timezone: "UTC", TimeoutSeconds: 1800, RetryDelaySeconds: 60, Upcoming: []time.Time{}}
 }
@@ -119,7 +127,7 @@ func (s *JobSettings) Preview(now time.Time) {
 }
 
 type JobRun struct {
-	JobID          string       `json:"-"`
+	JobID          string       `json:"jobId"`
 	Service        string       `json:"-"`
 	Command        []string     `json:"-"`
 	ID             string       `json:"id"`

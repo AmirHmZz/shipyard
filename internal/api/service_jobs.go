@@ -10,7 +10,16 @@ import (
 	"shipyard/internal/model"
 )
 
+type serviceJobsResponse struct {
+	Items    []model.ServiceJobSummary `json:"items"`
+	Services []string                  `json:"services"`
+}
+
 func (a *API) serviceJobs(w http.ResponseWriter, r *http.Request) {
+	a.serviceJobsWithCreateID(w, r, "")
+}
+
+func (a *API) serviceJobsWithCreateID(w http.ResponseWriter, r *http.Request, createID string) {
 	app, ok := a.jobApplication(w, r, r.Method == http.MethodPut)
 	if !ok {
 		return
@@ -25,7 +34,7 @@ func (a *API) serviceJobs(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &job) {
 			return
 		}
-		job, err := a.Store.SaveServiceJob(r.Context(), app.ID, job)
+		job, err := a.Store.SaveServiceJobWithCreateID(r.Context(), app.ID, job, createID)
 		if err != nil {
 			if errors.Is(err, db.ErrConflict) || errors.Is(err, db.ErrDeleting) {
 				a.err(w, err)
@@ -53,5 +62,5 @@ func (a *API) serviceJobs(w http.ResponseWriter, r *http.Request) {
 		services = append(services, name)
 	}
 	sort.Strings(services)
-	respond(w, http.StatusOK, map[string]any{"items": jobs, "services": services})
+	respond(w, http.StatusOK, serviceJobsResponse{Items: jobs, Services: services})
 }

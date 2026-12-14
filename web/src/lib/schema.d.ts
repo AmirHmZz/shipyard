@@ -4933,7 +4933,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            items: components["schemas"]["ServiceJob"][];
+                            items: components["schemas"]["ServiceJobSummary"][];
                             services: string[];
                         };
                     };
@@ -7038,6 +7038,17 @@ export interface components {
             service: string;
             command: string[];
         };
+        ServiceJobSummary: {
+            id: string;
+            version: number;
+            name: string;
+            service: string;
+            command: string[];
+            enabled: boolean;
+            cron: string;
+            timezone: string;
+            lastRunState: string;
+        };
         JobSettingsInput: {
             version: number;
             enabled: boolean;
@@ -7064,6 +7075,7 @@ export interface components {
         };
         JobRun: {
             id: string;
+            jobId: string;
             applicationId: string;
             releaseId: string;
             /** @enum {string} */

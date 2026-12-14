@@ -24,6 +24,7 @@ function getServerSideNavigation() {
 
 export type SectionTabsProps = {
   label: string;
+  sticky?: boolean;
   value: string;
   onValueChange: (value: string) => void;
   tabs: readonly {
@@ -37,6 +38,7 @@ export type SectionTabsProps = {
 };
 export function SectionTabs({
   label,
+  sticky,
   value,
   onValueChange,
   tabs,
@@ -57,7 +59,11 @@ export function SectionTabs({
     >
       <TabsList
         aria-label={label}
-        className="grid w-full grid-cols-2 items-stretch gap-1 rounded-xl border bg-card p-1.5 group-data-[orientation=horizontal]/tabs:h-auto sm:grid-cols-3 lg:grid-cols-1"
+        className={cn(
+          "grid w-full grid-cols-2 items-stretch gap-1 rounded-xl border bg-card p-1.5 group-data-[orientation=horizontal]/tabs:h-auto sm:grid-cols-3 lg:grid-cols-1",
+          sticky &&
+            "lg:sticky lg:top-20 lg:max-h-[calc(100dvh-8rem)] lg:content-start lg:overflow-y-auto",
+        )}
       >
         {tabs.map(({ value, label, icon: Icon, disabled, preload }) => (
           <TabsTrigger

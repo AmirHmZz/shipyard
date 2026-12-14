@@ -8,7 +8,14 @@ export const serviceJobSchema = z.object({
   command: z.array(z.string()).check(z.minLength(1)),
 });
 export const serviceJobsSchema = z.object({
-  items: z.array(serviceJobSchema),
+  items: z.array(
+    z.extend(serviceJobSchema, {
+      enabled: z.boolean(),
+      cron: z.string(),
+      timezone: z.string(),
+      lastRunState: z.string(),
+    }),
+  ),
   services: z.array(z.string()),
 });
 export type ServiceJob = z.infer<typeof serviceJobSchema>;
