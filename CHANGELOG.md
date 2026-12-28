@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0] (2026-12-28)
+
+### Features
+
+- Connect ChatGPT to Shipyard MCP through OAuth 2.1 with PKCE and Client ID Metadata Documents. Sign in through Shipyard, select projects and application permissions, and manage each connection under **Settings → MCP access**.
+- Keep existing manually issued MCP bearer tokens working while OAuth connections use the same project-level read and write grants. Refresh tokens rotate and replayed refresh tokens revoke the OAuth connection.
+- Publish protected-resource and authorization-server discovery metadata for ChatGPT, with authenticated tool discovery and audience-bound OAuth access tokens.
+
+### Upgrade Notes
+
+- Migration 017 adds MCP OAuth connection records and preserves existing manually issued MCP tokens. Backups exclude OAuth credentials and token records, so restored installations require reconnecting ChatGPT and issuing fresh manual tokens.
+
 ## [1.1.1] (2026-12-14)
 
 ### Features
