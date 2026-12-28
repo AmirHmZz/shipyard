@@ -94,6 +94,7 @@ async function setup(
       return route.fulfill({ json: buildInfoFixture });
     if (path.endsWith("/telemetry"))
       return route.fulfill({ json: { dsn: "" } });
+    if (path.endsWith("/auth-profiles")) return route.fulfill({ json: [] });
     if (path === "/api/v1/teams/team/ingress-addresses")
       return route.fulfill({ json: [] });
     if (path.endsWith("/auth/me"))

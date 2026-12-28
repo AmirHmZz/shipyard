@@ -62,6 +62,7 @@ async function setup(page: Page, { admin = true, writable = true } = {}) {
       return route.fulfill({ json: buildInfoFixture });
     if (path.endsWith("/telemetry"))
       return route.fulfill({ json: { dsn: "" } });
+    if (path.endsWith("/auth-profiles")) return route.fulfill({ json: [] });
     if (path.endsWith("/auth/me"))
       return route.fulfill({
         json: {
