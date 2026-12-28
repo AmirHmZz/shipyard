@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.0] (2026-12-29)
+
+### Features
+
+- Protect selected HTTPS paths with HTTP Basic Auth from **Application → Domains**. Reuse an app's auth profiles across its domains and assign them to exact paths, subtrees, or regular expressions. The first matching rule selects the profile.
+- Manage multiple users in each profile and rotate their passwords through proxy sync. Protected paths can also use per-IP rate limits, which run before authentication.
+
+### Upgrade Notes
+
+- Migration 018 adds encrypted storage for auth profiles. Before downgrading, remove all Basic Auth rules and wait for proxy sync. Downgrading deletes the saved profiles.
+
 ## [1.2.0] (2026-12-28)
 
 ### Features
