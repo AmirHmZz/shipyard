@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"io"
@@ -391,6 +392,67 @@ func TestLinuxNativeHostBootstrapDeployAndRecovery(t *testing.T) {
 		t.Fatalf("remove rate limit: %d %s", status, body)
 	}
 	wait("domain sync removes rate limit", func() bool { return appStatus() == 200 && appStatus() == 200 })
+	profilesPath := "/applications/" + app.ID + "/auth-profiles"
+	status, body = request(secureClient, "https://shipyard.example.com", "POST", profilesPath,
+		`{"name":"Operators","users":[{"username":"operator","password":"first-fixture-password"}]}`)
+	var profile model.AuthProfile
+	if status != 200 || json.Unmarshal(body, &profile) != nil || profile.ID == "" || bytes.Contains(body, []byte("first-fixture-password")) {
+		t.Fatalf("create auth profile: %d %s", status, body)
+	}
+	profilePath := profilesPath + "/" + profile.ID
+	updated, err := a.Store.Resource(ctx, route.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeSpec.AuthRules = []model.RouteAuthRule{{Path: "^/$", Match: "regex", ProfileID: profile.ID}}
+	if status, body := saveRouteLimits(updated.Version, nil); status != 200 {
+		t.Fatalf("assign auth profile: %d %s", status, body)
+	}
+	wait("proxy applies authentication", func() bool { return appStatus() == 401 })
+	protectedStatus := func(password string) int {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, "https://app.example.com/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SetBasicAuth("operator", password)
+		res, err := secureClient.Do(req)
+		if err != nil {
+			return 0
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if protectedStatus("first-fixture-password") != 200 {
+		t.Fatal("valid Basic Auth credentials were rejected")
+	}
+	if status, body := request(secureClient, "https://shipyard.example.com", "DELETE", profilePath, ""); status != 409 {
+		t.Fatalf("delete an in-use auth profile: %d %s", status, body)
+	}
+	rotation := fmt.Sprintf(`{"name":"Operators","version":%d,"users":[{"username":"operator","password":"second-fixture-password"}]}`, profile.Version)
+	if status, body := request(secureClient, "https://shipyard.example.com", "PUT", profilePath, rotation); status != 200 {
+		t.Fatalf("rotate auth profile: %d %s", status, body)
+	}
+	wait("proxy applies credential rotation", func() bool {
+		return protectedStatus("second-fixture-password") == 200 && protectedStatus("first-fixture-password") == 401
+	})
+	updated, err = a.Store.Resource(ctx, route.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeSpec.AuthRules = nil
+	if status, body := saveRouteLimits(updated.Version, nil); status != 200 {
+		t.Fatalf("detach auth profile: %d %s", status, body)
+	}
+	wait("proxy removes authentication", func() bool { return appStatus() == 200 })
+	wait("delete detached auth profile", func() bool {
+		status, body := request(secureClient, "https://shipyard.example.com", "DELETE", profilePath, "")
+		if status != 200 && status != 409 {
+			t.Fatalf("delete auth profile: %d %s", status, body)
+		}
+		return status == 200
+	})
 	secondAddress, err := c.RegisterIngressAddress(ctx, local.ID, "192.0.2.11")
 	if err != nil {
 		t.Fatal(err)

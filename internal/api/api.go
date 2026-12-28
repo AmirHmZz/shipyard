@@ -72,7 +72,7 @@ func decode(w http.ResponseWriter, r *http.Request, out any) bool {
 	return true
 }
 func (a *API) err(w http.ResponseWriter, e error) {
-	if errors.Is(e, db.ErrZoneGrant) || errors.Is(e, db.ErrDockerBuildProxy) {
+	if errors.Is(e, db.ErrZoneGrant) || errors.Is(e, db.ErrDockerBuildProxy) || errors.Is(e, db.ErrAuthProfile) {
 		fail(w, 400, e.Error())
 		return
 	}
@@ -189,6 +189,10 @@ func (a *API) Router() http.Handler {
 			r.Post("/routes/{id}/sync", a.syncDomain)
 			r.Get("/applications/{id}/runtime", a.runtime)
 			r.Get("/applications/{id}/domain-access", a.applicationDomainAccess)
+			r.Get("/applications/{id}/auth-profiles", a.authProfiles)
+			r.Post("/applications/{id}/auth-profiles", a.authProfiles)
+			r.Put("/applications/{id}/auth-profiles/{profileId}", a.authProfiles)
+			r.Delete("/applications/{id}/auth-profiles/{profileId}", a.authProfiles)
 			r.Get("/applications/{id}/automation", a.automation)
 			r.Put("/applications/{id}/automation", a.automation)
 			r.Get("/applications/{id}/automation/preview", a.automationPreview)

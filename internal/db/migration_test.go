@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigrationsRoundTripHistoryAndApproval(t *testing.T) {
-	const latest = 17
+	const latest = 18
 	s := testStore(t)
 	ctx := context.Background()
 	catalog, e := MigrationCatalog()

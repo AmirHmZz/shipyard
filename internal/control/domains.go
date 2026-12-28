@@ -698,6 +698,7 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 	bindings := []proxy.Binding{}
 	certs := map[string][]byte{}
 	routingStates := map[string]string{}
+	authVersions := map[string]int{}
 	changeRendered := false
 	for _, app := range apps {
 		var release model.Release
@@ -725,11 +726,27 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 		if e != nil {
 			return e
 		}
+		var authProfileIDs []string
+		routeSpecs := make([]model.Route, 0, len(routes))
 		for _, rr := range routes {
 			route, e := model.Decode[model.Route](rr)
 			if e != nil {
 				return e
 			}
+			routeSpecs = append(routeSpecs, route)
+			for _, rule := range route.AuthRules {
+				authProfileIDs = append(authProfileIDs, rule.ProfileID)
+			}
+		}
+		var authProfiles map[string]db.ProxyAuthProfile
+		if len(authProfileIDs) > 0 {
+			authProfiles, e = c.Store.ProxyAuthProfiles(ctx, app.id, authProfileIDs)
+			if e != nil {
+				return e
+			}
+		}
+		for i, rr := range routes {
+			route := routeSpecs[i]
 			service := route.Service
 			if service == "" {
 				service = "app"
@@ -817,6 +834,15 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 					b.Certificate = true
 				}
 			}
+			if !b.Unavailable && len(b.Targets) > 0 && len(route.AuthRules) > 0 {
+				b.AuthProfiles = make(map[string]map[string]string)
+				for _, rule := range route.AuthRules {
+					if profile, exists := authProfiles[rule.ProfileID]; exists {
+						b.AuthProfiles[rule.ProfileID] = profile.Hashes
+						authVersions[rule.ProfileID] = profile.Version
+					}
+				}
+			}
 			bindings = append(bindings, b)
 			routingStates[rr.ID] = state
 		}
@@ -861,6 +887,9 @@ WHERE r.kind='application' AND r.data->>'serverId'=$1 AND r.data->>'deleting' IS
 		return e
 	}
 	if e = proxy.ApplyVerified(ctx, client, config, certs, io.Discard, maps, verify); e != nil {
+		return e
+	}
+	if e = c.Store.RecordAppliedAuthProfiles(ctx, server, authVersions); e != nil {
 		return e
 	}
 	for id, state := range routingStates {

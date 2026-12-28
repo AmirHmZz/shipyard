@@ -25,6 +25,7 @@ import { loadComposeEditor } from "@/lib/feature-loaders";
 import type { ResourceFormViewOptions } from "./types";
 
 import { ResourceSchemaFields } from "./fields/ResourceSchemaFields";
+import { RouteAuthRules } from "./fields/RouteAuthRules";
 import { RouteFields } from "./fields/RouteFields";
 import { RouteRateLimits } from "./fields/RouteRateLimits";
 import { ZoneFields } from "./fields/ZoneFields";
@@ -212,6 +213,7 @@ export function ResourceFormContent(props: ResourceFormContentProps) {
               branches={branches}
             />
             {kind === "route" && <RouteRateLimits />}
+            {kind === "route" && <RouteAuthRules />}
             {kind === "application" &&
               usesInlineCompose(data) &&
               existing &&

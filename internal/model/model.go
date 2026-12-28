@@ -129,15 +129,16 @@ type App struct {
 	ResourceLimits          map[string]ServiceLimits     `json:"resourceLimits,omitempty"`
 }
 type Route struct {
-	IngressAddressID string      `json:"ingressAddressId,omitempty"`
-	Protocol         string      `json:"protocol"`
-	Domain           string      `json:"domain"`
-	Service          string      `json:"service"`
-	TargetPort       int         `json:"targetPort"`
-	ListenPort       int         `json:"listenPort"`
-	TLS              string      `json:"tls"`
-	ZoneID           string      `json:"zoneId"`
-	RateLimits       []RateLimit `json:"rateLimits,omitempty"`
+	IngressAddressID string          `json:"ingressAddressId,omitempty"`
+	Protocol         string          `json:"protocol"`
+	Domain           string          `json:"domain"`
+	Service          string          `json:"service"`
+	TargetPort       int             `json:"targetPort"`
+	ListenPort       int             `json:"listenPort"`
+	TLS              string          `json:"tls"`
+	ZoneID           string          `json:"zoneId"`
+	RateLimits       []RateLimit     `json:"rateLimits,omitempty"`
+	AuthRules        []RouteAuthRule `json:"authRules,omitempty"`
 }
 
 type IngressAddress struct {
@@ -474,6 +475,9 @@ func Validate(r ResourceInput) error {
 			return errors.New("invalid route protocol")
 		}
 		if e = v.ValidateRateLimits(); e != nil {
+			return e
+		}
+		if e = v.ValidateAuthRules(); e != nil {
 			return e
 		}
 		if v.TargetPort < 1 || v.TargetPort > 65535 {

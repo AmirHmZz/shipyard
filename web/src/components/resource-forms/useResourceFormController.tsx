@@ -24,6 +24,7 @@ import { dnsCredentialSchema } from "@/lib/schemas/dns";
 import { serverFingerprintFormSchema } from "@/lib/schemas/endpoint-responses";
 import { rateLimitsSchema } from "@/lib/schemas/rate-limits";
 import { resourceFormSchema } from "@/lib/schemas/resource-form";
+import { routeAuthRulesSchema } from "@/lib/schemas/route-auth";
 
 import { initialResourceFormState, resourceFormReducer } from "./state";
 export type ResourceFormProps = {
@@ -60,6 +61,16 @@ function prepareRouteForSave(
   } else {
     delete data.rateLimits;
   }
+  const authRules = routeAuthRulesSchema.safeParse(data.authRules);
+  if (!authRules.success) {
+    toastValidationError(authRules.error);
+    return false;
+  }
+  if (data.protocol !== "https" && authRules.data.length > 0) {
+    toast.error("Remove the Basic Auth rules before changing from HTTPS.");
+    return false;
+  }
+  data.authRules = authRules.data;
   delete data.backendTls;
   delete data.backendServerName;
   delete data.redirect;

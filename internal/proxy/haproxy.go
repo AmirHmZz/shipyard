@@ -18,13 +18,14 @@ import (
 )
 
 type Binding struct {
-	Unavailable bool
-	ID          string
-	FrontendID  string
-	Route       model.Route
-	Targets     []model.Target
-	Certificate bool
-	Address     string
+	Unavailable  bool
+	ID           string
+	FrontendID   string
+	Route        model.Route
+	Targets      []model.Target
+	Certificate  bool
+	Address      string
+	AuthProfiles map[string]map[string]string
 }
 
 func Render(bindings []Binding, options ...Options) (string, error) {
@@ -118,6 +119,9 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 		if err := r.ValidateRateLimits(); err != nil {
 			return "", err
 		}
+		if err := r.ValidateAuthRules(); err != nil {
+			return "", err
+		}
 		if r.Protocol == "tcp" && (r.ListenPort == 22 || r.ListenPort == 80 || r.ListenPort == 443 || r.ListenPort < 1 || r.ListenPort > 65535) {
 			return "", errors.New("TCP port is reserved or invalid")
 		}
@@ -134,6 +138,9 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 			}
 			ports[key] = true
 		}
+	}
+	if err := renderAuthUserlists(&cfg, bindings); err != nil {
+		return "", err
 	}
 	cfg.WriteString("backend not_found\n  mode http\n  errorfiles shipyard\n  http-request return status 404 default-errorfiles\n\nbackend unavailable\n  mode http\n  errorfiles shipyard\n  http-request return status 503 default-errorfiles\n\n")
 	if opts.Challenge != nil && len(opts.Challenge.Domains) > 0 {
@@ -171,6 +178,9 @@ func Render(bindings []Binding, options ...Options) (string, error) {
 			}
 			cfg.WriteString("  balance roundrobin\n")
 			renderRateLimitActions(&cfg, b)
+			if err := renderAuthActions(&cfg, b); err != nil {
+				return "", err
+			}
 		}
 		for i, t := range b.Targets {
 			if t.Port < 1 || t.Port > 65535 || net.ParseIP(t.Address) == nil {

@@ -12,6 +12,16 @@ In **Servers → Ingress IPs**, register public IPv4 or IPv6 addresses assigned 
 
 After changing a route’s IP, clients may still connect to its previous address until cached DNS expires. If a conflicting record was managed outside Shipyard, a platform administrator can review and replace it from the route card.
 
+## HTTP Basic Auth and rate limits
+
+In **Application → Domains**, create an **Auth profile** with one or more users. Edit an HTTPS route and add a rule that selects a profile from that app. You can reuse the profile on several routes. Move rules up or down to set precedence. The first matching rule chooses the profile. A missing or incorrect password returns HTTP 401. Shipyard removes its Authorization header before forwarding a protected request.
+
+Match an exact path, a path and its descendants, or a regex such as `^/admin(/|$)`. Matching is case-insensitive and uses the decoded URL path without the query string. For auth, a path with a trailing slash has the same protection as the path without it. Regex patterns start with `^/`. They support plain groups and alternatives, with up to 16 alternatives and one repeated character per alternative. On domains with auth rules, Shipyard rejects ambiguous path forms such as encoded slashes, repeated slashes, and dot segments. Decoded paths on these domains must use common ASCII URL path characters and fit within 4,096 bytes.
+
+Edit a profile to rotate a password or remove a user. An empty password field keeps the existing password for that username. Credential changes apply through proxy sync. Remove all route assignments and wait for sync before deleting a profile. Apply rules separately to alternate hostnames, including preview domains.
+
+The route editor also supports **Rate limits** for exact paths and subtrees. Limits count the connecting IP and return HTTP 429 when the configured rate is exceeded. Traffic sent directly to Shipyard is counted by visitor IP. HAProxy checks the rate limit before verifying Basic Auth when both rules match.
+
 ## Readiness and preview routing
 
 Application creation does not require a generic application port. Optional HTTP readiness checks specify a service, container port and path in application settings, for both Git and Direct Compose. Every replica must pass; private services are probed without publishing a port. Container state, Docker health checks and routed-port checks still apply. The default deadline is 120 seconds (maximum 1800), with three-second network probes and a one-second retry interval. Legacy application/release port and path settings remain readable for rollback compatibility; editing replaces them with explicit checks.

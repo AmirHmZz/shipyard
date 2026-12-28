@@ -251,16 +251,20 @@ func (c *Controller) preview(ctx context.Context, app model.Resource, spec model
 				domain = fmt.Sprintf("pr-%d-%d.%s", e.PR, index, strings.TrimPrefix(spec.PreviewDomain, "*."))
 			}
 			route := definition
+			// Profiles belong to the app that configured them, including for inherited routes.
+			route.AuthRules = nil
 			route.IngressAddressID = spec.PreviewIngressAddressID
 			route.Domain = domain
 			route.TLS = "terminate"
 			route.ZoneID = spec.PreviewZoneID
-			raw, _ := json.Marshal(route)
 			existingID, version := "", 0
 			for _, existing := range routes {
 				previous, decodeErr := model.Decode[model.Route](existing)
 				if decodeErr == nil && previous.Domain == domain {
 					existingID, version = existing.ID, existing.Version
+					if route.Protocol == "https" {
+						route.AuthRules = previous.AuthRules
+					}
 					if previous.ZoneID != route.ZoneID {
 						if err := c.DeleteDomain(ctx, existing.ID); err != nil {
 							return err
@@ -269,6 +273,7 @@ func (c *Controller) preview(ctx context.Context, app model.Resource, spec model
 					break
 				}
 			}
+			raw, _ := json.Marshal(route)
 			rr, err := c.Store.SaveWithZoneAccess(ctx, existingID, model.ResourceInput{Kind: "route", Name: domain, ParentID: r.ID, TeamID: r.TeamID, Data: raw, Version: version})
 			if err != nil {
 				return err

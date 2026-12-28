@@ -288,6 +288,13 @@ func (s *Store) save(ctx context.Context, id string, in model.ResourceInput, che
 		}
 	}
 	if in.Kind == "route" {
+		route, err := model.Decode[model.Route](model.Resource{Data: in.Data})
+		if err != nil {
+			return model.Resource{}, err
+		}
+		if err = checkRouteAuthProfiles(ctx, tx, in.ParentID, route); err != nil {
+			return model.Resource{}, err
+		}
 		var raw []byte
 		if err := tx.QueryRow(ctx, "SELECT data FROM resources WHERE id=$1", in.ParentID).Scan(&raw); err == nil {
 			var parent model.App

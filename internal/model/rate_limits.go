@@ -16,6 +16,19 @@ type RateLimit struct {
 
 var rateLimitPath = regexp.MustCompile(`^/[A-Za-z0-9/._~-]*$`)
 
+func validLiteralRoutePath(path, match string) bool {
+	if len(path) > 256 || !rateLimitPath.MatchString(path) || strings.Contains(path, "//") ||
+		(match == "subtree" && path != "/" && strings.HasSuffix(path, "/")) {
+		return false
+	}
+	for segment := range strings.SplitSeq(path, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func (r Route) ValidateRateLimits() error {
 	if len(r.RateLimits) == 0 {
 		return nil
@@ -31,15 +44,8 @@ func (r Route) ValidateRateLimits() error {
 		if rule.Match != "exact" && rule.Match != "subtree" {
 			return fmt.Errorf("rate limit %d requires exact or subtree matching", i+1)
 		}
-		if len(rule.Path) > 256 || !rateLimitPath.MatchString(rule.Path) ||
-			strings.Contains(rule.Path, "//") ||
-			(rule.Match == "subtree" && rule.Path != "/" && strings.HasSuffix(rule.Path, "/")) {
+		if !validLiteralRoutePath(rule.Path, rule.Match) {
 			return fmt.Errorf("rate limit %d has an invalid path", i+1)
-		}
-		for segment := range strings.SplitSeq(rule.Path, "/") {
-			if segment == "." || segment == ".." {
-				return fmt.Errorf("rate limit %d has an invalid path", i+1)
-			}
 		}
 		if rule.Requests < 1 || rule.Requests > 1_000_000 || rule.WindowSeconds < 1 || rule.WindowSeconds > 3600 {
 			return fmt.Errorf("rate limit %d requires 1–1,000,000 requests and a window of 1–3,600 seconds", i+1)

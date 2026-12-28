@@ -4198,6 +4198,184 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/applications/{id}/auth-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List application Basic Auth profiles */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuthProfile"][];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Create an application Basic Auth profile */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AuthProfileInput"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuthProfile"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{id}/auth-profiles/{profileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Edit an application Basic Auth profile and queue proxy sync */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    profileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AuthProfileInput"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuthProfile"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /** Delete a Basic Auth profile that has no active or saved references */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    profileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Ok"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/zones/{id}/records": {
         parameters: {
             query?: never;
@@ -7054,6 +7232,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        RouteAuthRule: {
+            path: string;
+            /** @enum {string} */
+            match: "exact" | "subtree" | "regex";
+            /** Format: uuid */
+            profileId: string;
+        };
+        AuthProfile: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            usernames: string[];
+            version: number;
+            /** @description Version loaded in HAProxy, or 0 when unused by the active proxy. */
+            appliedVersion: number;
+        };
+        AuthProfileInput: {
+            name: string;
+            /** @description Required when editing an existing profile. */
+            version?: number;
+            users: {
+                username: string;
+                /** @description At most 72 UTF-8 bytes. Omit or leave empty to keep the current password for an existing username. */
+                password?: string;
+            }[];
+        };
         RouteRateLimit: {
             /** @description Case-sensitive path without a query string, repeated slashes, or dot segments. A subtree path may end in a slash only if it is the root path. */
             path: string;
@@ -7527,6 +7731,8 @@ export interface components {
             data: {
                 /** @description Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins. */
                 rateLimits?: components["schemas"]["RouteRateLimit"][];
+                /** @description Ordered Basic Auth rules for HTTPS routes. The first matching rule selects a profile from the same application. */
+                authRules?: components["schemas"]["RouteAuthRule"][];
                 /** @description Ingress address resource granted to the route's team on its deployment server. */
                 ingressAddressId?: string;
                 /** @description Ingress address shared by this application's public preview routes. */
@@ -7552,6 +7758,8 @@ export interface components {
             data: {
                 /** @description Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins. */
                 rateLimits?: components["schemas"]["RouteRateLimit"][];
+                /** @description Ordered Basic Auth rules for HTTPS routes. The first matching rule selects a profile from the same application. */
+                authRules?: components["schemas"]["RouteAuthRule"][];
                 /** @description Ingress address resource granted to the route's team on its deployment server. */
                 ingressAddressId?: string;
                 /** @description Ingress address shared by this application's public preview routes. */
@@ -8112,6 +8320,8 @@ export interface components {
             data: {
                 /** @description Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins. */
                 rateLimits?: components["schemas"]["RouteRateLimit"][];
+                /** @description Ordered Basic Auth rules for HTTPS routes. The first matching rule selects a profile from the same application. */
+                authRules?: components["schemas"]["RouteAuthRule"][];
                 /** @description Ingress address resource granted to the route's team on its deployment server. */
                 ingressAddressId?: string;
                 /** @description Ingress address shared by this application's public preview routes. */

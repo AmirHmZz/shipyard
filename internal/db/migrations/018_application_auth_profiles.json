@@ -1,0 +1,11 @@
+{
+  "name": "Application HTTP Basic Auth profiles",
+  "up": {
+    "classification": "non-destructive",
+    "impact": "Add encrypted credentials for app-level Basic Auth profiles."
+  },
+  "down": {
+    "classification": "destructive",
+    "impact": "Remove Basic Auth profiles after all route rules have been removed and proxy sync has completed."
+  }
+}

@@ -55,6 +55,13 @@ async function mock(page: Page, admin = true) {
   const writes: { path: string; body: Record<string, unknown> }[] = [];
   let zoneFailure = false;
   let zoneGrant = { mode: "whole", patterns: [] };
+  const profiles: {
+    id: string;
+    name: string;
+    usernames: string[];
+    version: number;
+    appliedVersion: number;
+  }[] = [];
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request(),
       path = new URL(req.url()).pathname;
@@ -97,6 +104,19 @@ async function mock(page: Page, admin = true) {
           },
         ],
       });
+    if (path === "/api/v1/applications/app/auth-profiles") {
+      if (req.method() === "GET") return route.fulfill({ json: profiles });
+      const { name, users } = req.postDataJSON();
+      const profile = {
+        id: "10a650dc-9ba7-4e31-9845-72d0641c19b2",
+        name,
+        usernames: users.map(({ username }: { username: string }) => username),
+        version: 1,
+        appliedVersion: 0,
+      };
+      profiles.push(profile);
+      return route.fulfill({ json: profile });
+    }
     if (path.endsWith("/records")) return route.fulfill({ json: [] });
     if (path.endsWith("/resources")) {
       if (req.method() === "GET") return route.fulfill({ json: resources });
@@ -462,6 +482,50 @@ test("HTTPS route rate limits validate, save, and can be removed", async ({
     data: { rateLimits: [] },
   });
 });
+test("an application auth profile can be reused in ordered domain rules", async ({
+  page,
+}) => {
+  const state = await mock(page);
+  await page.goto("/applications/app?tab=domains");
+  await page.getByRole("button", { name: "Add auth profile" }).click();
+  await page.getByLabel("Profile name").fill("Operators");
+  await page.getByLabel("Username", { exact: true }).fill("ops");
+  await page.getByLabel("Password", { exact: true }).fill("browser-test-only");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByRole("heading", { name: "Operators" })).toBeVisible();
+  await page.getByRole("button", { name: "Add route", exact: true }).click();
+  await page.getByRole("combobox", { name: "Select connected zone" }).click();
+  await page.getByRole("option", { name: "example.com", exact: true }).click();
+  await page.getByLabel("Subdomain", { exact: true }).fill("api");
+  await page.getByRole("combobox", { name: "Select Compose service" }).click();
+  await page.getByRole("option", { name: "web", exact: true }).click();
+  await page.getByLabel("Container port", { exact: true }).fill("8080");
+  await page.getByRole("combobox", { name: "Ingress IP", exact: true }).click();
+  await page.getByRole("option", { name: "192.0.2.10", exact: true }).click();
+
+  const auth = page.getByRole("group", { name: "HTTP Basic Auth" });
+  const add = auth.getByRole("button", { name: "Add auth rule" });
+  await add.click();
+  await auth.getByLabel("Path", { exact: true }).fill("/admin");
+  await auth.getByLabel("Match", { exact: true }).selectOption("subtree");
+  await add.click();
+  await auth
+    .getByLabel("Path", { exact: true })
+    .last()
+    .fill("^/admin/reports(/|$)");
+  await auth.getByLabel("Match", { exact: true }).last().selectOption("regex");
+  await auth.getByRole("button", { name: "Move auth rule 2 up" }).click();
+  await page.getByRole("button", { name: "Save route" }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  const profileId = "10a650dc-9ba7-4e31-9845-72d0641c19b2";
+  expect(state.writes[0].body.data).toMatchObject({
+    authRules: [
+      { path: "^/admin/reports(/|$)", match: "regex", profileId },
+      { path: "/admin", match: "subtree", profileId },
+    ],
+  });
+});
+
 test("application networking saves per-service settings and hides admin port controls from operators", async ({
   page,
 }, info) => {

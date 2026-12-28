@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { useAdmin } from "@/lib/session";
 
+import { ApplicationAuthProfiles } from "./ApplicationAuthProfiles";
 import { RouteCard } from "./RouteCard";
 
 export type ApplicationDomainsProps = {
@@ -77,6 +78,7 @@ export function ApplicationDomains({
           />
         )}
       </div>
+      <ApplicationAuthProfiles key={app.id} app={app} routes={routes} />
     </TabsContent>
   );
 }

@@ -26,6 +26,13 @@ const routeRateLimits = {
   description:
     "Optional on HTTPS routes. An empty or omitted list disables limiting. Rules count requests per HAProxy source IP. Exact paths win over subtrees, then the longest subtree wins.",
 };
+const routeAuthRules = {
+  type: "array",
+  maxItems: 16,
+  items: ref("RouteAuthRule"),
+  description:
+    "Ordered Basic Auth rules for HTTPS routes. The first matching rule selects a profile from the same application.",
+};
 const ingressSelection = {
   ingressAddressId: {
     ...str,
@@ -48,6 +55,49 @@ const serviceJobProperties = {
 };
 
 const schemas = {
+  RouteAuthRule: object({
+    path: { ...str, minLength: 1, maxLength: 256 },
+    match: { ...str, enum: ["exact", "subtree", "regex"] },
+    profileId: { ...str, format: "uuid" },
+  }),
+  AuthProfile: object({
+    id: { ...str, format: "uuid" },
+    name: str,
+    usernames: { type: "array", items: str },
+    version: { type: "integer" },
+    appliedVersion: {
+      type: "integer",
+      description:
+        "Version loaded in HAProxy, or 0 when unused by the active proxy.",
+    },
+  }),
+  AuthProfileInput: input(
+    {
+      name: { ...str, minLength: 1, maxLength: 120 },
+      version: {
+        type: "integer",
+        description: "Required when editing an existing profile.",
+      },
+      users: {
+        type: "array",
+        minItems: 1,
+        maxItems: 16,
+        items: input(
+          {
+            username: { ...str, pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" },
+            password: {
+              ...str,
+              writeOnly: true,
+              description:
+                "At most 72 UTF-8 bytes. Omit or leave empty to keep the current password for an existing username.",
+            },
+          },
+          ["username"],
+        ),
+      },
+    },
+    ["name", "users"],
+  ),
   RouteRateLimit: object({
     path: {
       type: "string",
@@ -521,7 +571,11 @@ const schemas = {
     parentId: str,
     data: {
       ...obj,
-      properties: { rateLimits: routeRateLimits, ...ingressSelection },
+      properties: {
+        rateLimits: routeRateLimits,
+        authRules: routeAuthRules,
+        ...ingressSelection,
+      },
       description:
         "Kind-specific configuration. Registry resources use RegistryConfiguration and encrypted secrets.password, with administrator-managed team grants and automatic image authentication. Application readiness and preview settings use ApplicationChecks. Server resources use ServerConfiguration; connection and daemonId are managed by Shipyard.",
     },
@@ -544,7 +598,11 @@ const schemas = {
       parentId: str,
       data: {
         ...obj,
-        properties: { rateLimits: routeRateLimits, ...ingressSelection },
+        properties: {
+          rateLimits: routeRateLimits,
+          authRules: routeAuthRules,
+          ...ingressSelection,
+        },
       },
       secrets: { type: "object", additionalProperties: str },
       variables: {
@@ -1703,6 +1761,32 @@ add(
   "get",
   "List eligible zones and hostname grants for the application's team",
   array(ref("ZoneAccess")),
+);
+add(
+  "/applications/{id}/auth-profiles",
+  "get",
+  "List application Basic Auth profiles",
+  array(ref("AuthProfile")),
+);
+add(
+  "/applications/{id}/auth-profiles",
+  "post",
+  "Create an application Basic Auth profile",
+  ref("AuthProfile"),
+  ref("AuthProfileInput"),
+);
+add(
+  "/applications/{id}/auth-profiles/{profileId}",
+  "put",
+  "Edit an application Basic Auth profile and queue proxy sync",
+  ref("AuthProfile"),
+  ref("AuthProfileInput"),
+);
+add(
+  "/applications/{id}/auth-profiles/{profileId}",
+  "delete",
+  "Delete a Basic Auth profile that has no active or saved references",
+  ref("Ok"),
 );
 add(
   "/zones/{id}/records",
