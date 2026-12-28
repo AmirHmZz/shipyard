@@ -14,6 +14,7 @@ import (
 type MCPToken struct {
 	ID                 string                `json:"id"`
 	Name               string                `json:"name"`
+	OAuth              bool                  `json:"oauth,omitempty"`
 	OwnerID            *string               `json:"ownerId"`
 	OwnerName          *string               `json:"ownerName"`
 	ProjectIDs         []string              `json:"projectIds"`
@@ -58,11 +59,15 @@ const mcpWritableProject = `(u.admin OR (p.team_id<>'' AND (
 const mcpAuthorizedProjects = `SELECT p.id,p.name,p.team_id,token.id AS token_id,
 	CASE WHEN ` + mcpWritableProject + ` THEN scope.permissions ELSE ARRAY[]::text[] END AS permissions
 	FROM mcp_tokens AS token
+	LEFT JOIN mcp_oauth_grants oauth ON oauth.token_id=token.id
 	JOIN users u ON u.id=token.owner_id
 	JOIN mcp_token_projects AS scope ON scope.token_id=token.id
 	JOIN resources p ON p.id=scope.project_id
 	WHERE token.token_hash=$1 AND token.revoked_at IS NULL AND token.expires_at>now()
+	AND ` + mcpActiveOAuthAccess + `
 	AND ` + mcpReadableProject
+
+const mcpActiveOAuthAccess = `(oauth.token_id IS NULL OR oauth.access_expires_at>clock_timestamp())`
 
 const mcpTokenProjectIDs = `ARRAY(
 	SELECT p.id FROM mcp_token_projects AS scope JOIN resources p ON p.id=scope.project_id
@@ -85,33 +90,38 @@ func (s *Store) IssueMCPToken(ctx context.Context, owner, name string, projects 
 }
 
 func (s *Store) IssueMCPTokenWithPermissions(ctx context.Context, owner, name string, projects []string, permissions MCPProjectPermissions, days int) (MCPToken, string, error) {
-	if permissions == nil {
-		permissions = MCPProjectPermissions{}
-	}
 	token := MCPToken{ID: uuid.NewString(), Name: name, OwnerID: &owner, ProjectIDs: projects, ProjectPermissions: permissions}
+	if token.ProjectPermissions == nil {
+		token.ProjectPermissions = MCPProjectPermissions{}
+	}
 	secret := "syd_mcp_" + secure.Token()
+	hash := secure.Hash(secret)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return token, "", err
 	}
 	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `INSERT INTO mcp_tokens(id,name,token_hash,expires_at,owner_id)
-		SELECT $1,$2,$3,now()+make_interval(days => $4),id FROM users WHERE id=$5 AND NOT disabled
-		RETURNING created_at,expires_at,(SELECT name FROM users WHERE id=$5)`,
-		token.ID, name, secure.Hash(secret), days, owner).Scan(&token.CreatedAt, &token.ExpiresAt, &token.OwnerName)
-	if err != nil {
+	if err := insertMCPToken(ctx, tx, &token, &hash, days); err != nil {
 		return token, "", err
 	}
-	if err := insertMCPTokenProjects(ctx, tx, token.ID, projects, permissions); err != nil {
-		return token, "", err
-	}
-	if err := auditMCPTokenProjects(ctx, tx, owner, "mcp.token_issued", token.ID, projects, permissions); err != nil {
+	if err := auditMCPTokenProjects(ctx, tx, owner, "mcp.token_issued", token.ID, projects, token.ProjectPermissions); err != nil {
 		return token, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return token, "", err
 	}
 	return token, secret, nil
+}
+
+func insertMCPToken(ctx context.Context, tx pgx.Tx, token *MCPToken, hash *string, days int) error {
+	err := tx.QueryRow(ctx, `INSERT INTO mcp_tokens(id,name,token_hash,expires_at,owner_id)
+		SELECT $1,$2,$3,now()+make_interval(days => $4),id FROM users WHERE id=$5 AND NOT disabled
+		RETURNING created_at,expires_at,(SELECT name FROM users WHERE id=$5)`,
+		token.ID, token.Name, hash, days, *token.OwnerID).Scan(&token.CreatedAt, &token.ExpiresAt, &token.OwnerName)
+	if err != nil {
+		return err
+	}
+	return insertMCPTokenProjects(ctx, tx, token.ID, token.ProjectIDs, token.ProjectPermissions)
 }
 
 func insertMCPTokenProjects(ctx context.Context, tx pgx.Tx, id string, projects []string, permissions MCPProjectPermissions) error {
@@ -170,7 +180,8 @@ func (s *Store) RecreateMCPToken(ctx context.Context, owner, id string, days int
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `UPDATE mcp_tokens SET token_hash=$3,expires_at=clock_timestamp()+make_interval(days => $4),revoked_at=NULL
-		WHERE id=$2 AND `+mcpOwner+` RETURNING name,created_at,expires_at`,
+		WHERE id=$2 AND `+mcpOwner+` AND NOT EXISTS (SELECT 1 FROM mcp_oauth_grants WHERE token_id=$2)
+		RETURNING name,created_at,expires_at`,
 		owner, id, secure.Hash(secret), days).Scan(&token.Name, &token.CreatedAt, &token.ExpiresAt)
 	if err != nil {
 		return token, "", err
@@ -201,8 +212,9 @@ func (s *Store) MCPTokenID(ctx context.Context, hash string) (string, error) {
 }
 
 func (s *Store) MCPTokens(ctx context.Context, actor string) ([]MCPToken, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT mcp_tokens.id,mcp_tokens.name,owner_id,u.name,mcp_tokens.created_at,expires_at,revoked_at,`+mcpTokenProjectIDs+`,`+mcpTokenPermissions+`
-		FROM mcp_tokens LEFT JOIN users u ON u.id=mcp_tokens.owner_id
+	rows, err := s.Pool.Query(ctx, `SELECT mcp_tokens.id,mcp_tokens.name,owner_id,u.name,mcp_tokens.created_at,expires_at,revoked_at,
+		oauth.token_id IS NOT NULL,`+mcpTokenProjectIDs+`,`+mcpTokenPermissions+`
+		FROM mcp_tokens LEFT JOIN users u ON u.id=mcp_tokens.owner_id LEFT JOIN mcp_oauth_grants oauth ON oauth.token_id=mcp_tokens.id
 		WHERE `+mcpManager+` ORDER BY mcp_tokens.created_at DESC,mcp_tokens.id DESC`, actor)
 	if err != nil {
 		return nil, err
@@ -211,7 +223,7 @@ func (s *Store) MCPTokens(ctx context.Context, actor string) ([]MCPToken, error)
 	tokens := []MCPToken{}
 	for rows.Next() {
 		var token MCPToken
-		if err := rows.Scan(&token.ID, &token.Name, &token.OwnerID, &token.OwnerName, &token.CreatedAt, &token.ExpiresAt, &token.RevokedAt, &token.ProjectIDs, &token.ProjectPermissions); err != nil {
+		if err := rows.Scan(&token.ID, &token.Name, &token.OwnerID, &token.OwnerName, &token.CreatedAt, &token.ExpiresAt, &token.RevokedAt, &token.OAuth, &token.ProjectIDs, &token.ProjectPermissions); err != nil {
 			return nil, err
 		}
 		tokens = append(tokens, token)

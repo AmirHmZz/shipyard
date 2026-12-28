@@ -45,8 +45,8 @@ export function McpAccess() {
           <div className="flex min-w-0 flex-col gap-1">
             <h2 className="font-semibold">MCP connection</h2>
             <p className="text-sm text-muted-foreground">
-              Give an agent access to selected projects and choose which
-              application actions it can perform.
+              Connect ChatGPT using OAuth or create a token for another MCP
+              client. Both use project-level permissions.
             </p>
           </div>
         </div>

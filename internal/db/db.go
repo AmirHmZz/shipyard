@@ -811,6 +811,14 @@ func (s *Store) ActivateWithRetirement(ctx context.Context, r model.Release, ret
 	return tx.Commit(ctx)
 }
 func (s *Store) Retention(ctx context.Context) error {
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM mcp_tokens token WHERE token.token_hash IS NULL AND EXISTS (
+		SELECT 1 FROM mcp_oauth_grants oauth WHERE oauth.token_id=token.id AND oauth.code_expires_at<=now())`); err != nil {
+		return err
+	}
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM mcp_oauth_refresh_tokens refresh USING mcp_tokens token
+		WHERE refresh.token_id=token.id AND (token.revoked_at IS NOT NULL OR token.expires_at<=now())`); err != nil {
+		return err
+	}
 	if _, err := s.Pool.Exec(ctx, "DELETE FROM job_runs WHERE finished_at<now()-interval '30 days' AND NOT cleanup_pending"); err != nil {
 		return err
 	}

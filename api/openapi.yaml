@@ -740,6 +740,76 @@
         ]
       }
     },
+    "/settings/mcp-oauth/authorize": {
+      "post": {
+        "summary": "Approve or deny ChatGPT's OAuth request for selected projects",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPOAuthRedirect"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MCPOAuthConsent"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ]
+      }
+    },
     "/settings/mcp-tokens/{id}": {
       "patch": {
         "summary": "Replace the selected projects on an owned MCP token",
@@ -13553,6 +13623,10 @@
           "name": {
             "type": "string"
           },
+          "oauth": {
+            "type": "boolean",
+            "description": "True for a ChatGPT OAuth connection."
+          },
           "ownerId": {
             "type": "string",
             "description": "Null for a revoked token that predates ownership.",
@@ -13651,6 +13725,48 @@
           "projectIds"
         ],
         "additionalProperties": false
+      },
+      "MCPOAuthConsent": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "approve": {
+            "type": "boolean"
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "projectPermissions": {
+            "$ref": "#/components/schemas/MCPProjectPermissions"
+          }
+        },
+        "required": [
+          "request",
+          "approve"
+        ],
+        "additionalProperties": false
+      },
+      "MCPOAuthRedirect": {
+        "type": "object",
+        "properties": {
+          "redirectUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "redirectUrl"
+        ]
       },
       "MCPTokenRecreationInput": {
         "type": "object",

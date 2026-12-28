@@ -248,6 +248,7 @@ const mcpProjectPermissionsSchema = z.record(
 export const mcpTokenSchema = z.object({
   id: z.string(),
   name: z.string(),
+  oauth: z.optional(z.boolean()),
   ownerId: z.nullable(z.string()),
   ownerName: z.nullable(z.string()),
   projectIds: z.array(z.string()),
@@ -255,6 +256,10 @@ export const mcpTokenSchema = z.object({
   createdAt: z.string(),
   expiresAt: z.string(),
   revokedAt: z.optional(z.string()),
+});
+
+export const mcpOAuthConsentResponseSchema = z.object({
+  redirectUrl: z.url(),
 });
 
 export const mcpTokenInventorySchema = z.object({

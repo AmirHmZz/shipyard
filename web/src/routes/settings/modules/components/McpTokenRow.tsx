@@ -63,6 +63,9 @@ export function McpTokenRow({
         </div>
         <div className="min-w-0 wrap-break-word">
           <h3 className="text-sm font-semibold">{token.name}</h3>
+          {token.oauth && (
+            <p className="text-xs text-muted-foreground">OAuth connection</p>
+          )}
           {!owned && (
             <p className="text-xs text-muted-foreground">
               {token.ownerName ?? "Legacy token"}
@@ -151,14 +154,16 @@ export function McpTokenRow({
                 >
                   <SlidersHorizontal aria-hidden="true" /> Edit access
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  data-token={token.id}
-                  data-action="recreate"
-                  onClick={onAction}
-                  disabled={token.projectIds.length === 0}
-                >
-                  <RefreshCw aria-hidden="true" /> Recreate token
-                </DropdownMenuItem>
+                {!token.oauth && (
+                  <DropdownMenuItem
+                    data-token={token.id}
+                    data-action="recreate"
+                    onClick={onAction}
+                    disabled={token.projectIds.length === 0}
+                  >
+                    <RefreshCw aria-hidden="true" /> Recreate token
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
               </>
             )}
@@ -168,7 +173,8 @@ export function McpTokenRow({
                 data-action="revoke"
                 onClick={onAction}
               >
-                <ShieldBan aria-hidden="true" /> Revoke token
+                <ShieldBan aria-hidden="true" />
+                {token.oauth ? "Disconnect" : "Revoke token"}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem

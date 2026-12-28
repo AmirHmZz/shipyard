@@ -517,6 +517,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/mcp-oauth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or deny ChatGPT's OAuth request for selected projects */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MCPOAuthConsent"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MCPOAuthRedirect"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/mcp-tokens/{id}": {
         parameters: {
             query?: never;
@@ -7811,6 +7863,8 @@ export interface components {
         MCPToken: {
             id: string;
             name: string;
+            /** @description True for a ChatGPT OAuth connection. */
+            oauth?: boolean;
             /** @description Null for a revoked token that predates ownership. */
             ownerId: string | null;
             ownerName: string | null;
@@ -7834,6 +7888,16 @@ export interface components {
         MCPTokenAccessInput: {
             projectIds: string[];
             projectPermissions?: components["schemas"]["MCPProjectPermissions"];
+        };
+        MCPOAuthConsent: {
+            request: string;
+            approve: boolean;
+            projectIds?: string[];
+            projectPermissions?: components["schemas"]["MCPProjectPermissions"];
+        };
+        MCPOAuthRedirect: {
+            /** Format: uri */
+            redirectUrl: string;
         };
         MCPTokenRecreationInput: {
             /** @default 30 */

@@ -858,6 +858,7 @@ schemas.MCPToken = object(
   {
     id: str,
     name: str,
+    oauth: { ...bool, description: "True for a ChatGPT OAuth connection." },
     ownerId: nullable({
       ...str,
       description: "Null for a revoked token that predates ownership.",
@@ -906,6 +907,13 @@ schemas.MCPTokenInput = input(
   ["name", "projectIds"],
 );
 schemas.MCPTokenAccessInput = input(mcpTokenAccess, ["projectIds"]);
+schemas.MCPOAuthConsent = input(
+  { request: { ...str, maxLength: 8192 }, approve: bool, ...mcpTokenAccess },
+  ["request", "approve"],
+);
+schemas.MCPOAuthRedirect = object({
+  redirectUrl: { ...str, format: "uri" },
+});
 schemas.MCPTokenRecreationInput = input(mcpTokenExpiry, []);
 schemas.MCPTokens = object({
   endpoint: str,
@@ -1163,6 +1171,13 @@ add(
   "get",
   "List owned MCP tokens and readable projects, with all tokens visible to platform administrators",
   ref("MCPTokens"),
+);
+add(
+  "/settings/mcp-oauth/authorize",
+  "post",
+  "Approve or deny ChatGPT's OAuth request for selected projects",
+  ref("MCPOAuthRedirect"),
+  ref("MCPOAuthConsent"),
 );
 add(
   "/settings/mcp-tokens",

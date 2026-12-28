@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigrationsRoundTripHistoryAndApproval(t *testing.T) {
-	const latest = 16
+	const latest = 17
 	s := testStore(t)
 	ctx := context.Background()
 	catalog, e := MigrationCatalog()
@@ -29,8 +29,30 @@ func TestMigrationsRoundTripHistoryAndApproval(t *testing.T) {
 	if _, e = s.Pool.Exec(ctx, "INSERT INTO users(id,email,name,password,admin) VALUES('issuer','issuer@example.com','Issuer','hash',true)"); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e = s.IssueMCPToken(ctx, "issuer", "Migration test", []string{"mcp-project"}, 30); e != nil {
+	legacy, secret, e := s.IssueMCPToken(ctx, "issuer", "Migration test", []string{"mcp-project"}, 30)
+	if e != nil {
 		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeMCPOAuth(ctx, "issuer", []string{"mcp-project"}, nil, MCPOAuthRequest{
+		Resource: "https://shipyard.example.com/mcp", ClientID: "test-client",
+		RedirectURI: "https://client.example.com/callback", PKCEChallenge: "test-challenge",
+	}); e != nil {
+		t.Fatal(e)
+	}
+	if e = ApplyMigrations(ctx, s.Pool, 16, false); e == nil {
+		t.Fatal("OAuth connection downgrade accepted without approval")
+	}
+	if e = ApplyMigrations(ctx, s.Pool, 16, true); e != nil {
+		t.Fatal(e)
+	}
+	if e = ApplyMigrations(ctx, s.Pool, latest, false); e != nil {
+		t.Fatal(e)
+	}
+	if tokens, e := s.MCPTokens(ctx, "issuer"); e != nil || len(tokens) != 1 || tokens[0].ID != legacy.ID {
+		t.Fatalf("OAuth downgrade did not preserve exactly the manual token: %+v, %v", tokens, e)
+	}
+	if id, e := s.MCPTokenID(ctx, secure.Hash(secret)); e != nil || id != legacy.ID {
+		t.Fatalf("OAuth downgrade changed the manual token secret: %q, %v", id, e)
 	}
 	if e = ApplyMigrations(ctx, s.Pool, 11, false); e == nil {
 		t.Fatal("MCP credential downgrade accepted without approval")
@@ -95,6 +117,9 @@ func TestMCPTokenOwnershipMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := ApplyMigrations(ctx, s.Pool, 14, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyMigrations(ctx, s.Pool, LatestSchema(), false); err != nil {
 		t.Fatal(err)
 	}
 	if id, err := s.MCPTokenID(ctx, "owned-hash"); err != nil || id != "owned" {

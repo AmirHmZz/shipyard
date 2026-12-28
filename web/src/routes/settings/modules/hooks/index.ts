@@ -26,5 +26,6 @@ export { useSecurityForm } from "./useSecurityForm";
 
 export { useCertificateNetwork } from "./useCertificateNetwork";
 export { useSaveCertificateNetwork } from "./useSaveCertificateNetwork";
+export { useMcpOAuthConsent } from "./useMcpOAuthConsent";
 export { useMcpTokenActions } from "./useMcpTokenActions";
 export { useMcpTokens } from "./useMcpTokens";

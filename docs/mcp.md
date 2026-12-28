@@ -2,7 +2,17 @@
 
 Shipyard serves Streamable HTTP at `https://<dashboard-host>/mcp`. Every request requires an `Authorization: Bearer <token>` header. Use the same HTTPS hostname as the dashboard.
 
-## Connect an agent
+## Connect ChatGPT
+
+1. In **ChatGPT → Plugins**, add a custom MCP server using the HTTPS endpoint shown under **Shipyard → Settings → MCP access**.
+2. Select **OAuth** and choose **Client ID Metadata Documents (CIMD)** when prompted for client registration. Shipyard recognizes ChatGPT's published client ID and stable redirect URI. For workspace plugins, enable dynamic tools so each connection discovers its tools with its own credentials.
+3. Sign in to Shipyard, select which projects to share, choose any application write permissions, and select **Connect ChatGPT**. Install the plugin in ChatGPT and select it in a conversation.
+
+OAuth access tokens last up to one hour and ChatGPT refreshes them automatically for up to 30 days from authorization. Reconnect in ChatGPT when the connection expires. Under **Settings → MCP access**, use **Edit access** to change the selected projects or **Disconnect** to revoke the connection immediately.
+
+If Shipyard is behind a separate proxy, route `/mcp`, `/mcp/oauth/*`, and the OAuth discovery URLs under `/.well-known/` to Shipyard on the same HTTPS origin as the dashboard. The authorization flow uses the normal dashboard sign-in and settings page.
+
+## Connect with a manually issued token
 
 1. Sign in and open **Settings → MCP access**.
 2. Select **Create token**. Name the credential, choose projects you can read, and set an expiry. The default is 30 days. Projects start read-only. Where you have write access, you can enable application permissions individually. Copy the token when it appears and save it in the agent's secret store.
@@ -20,7 +30,7 @@ Use the action menu to manage tokens you own. Platform administrators can also l
 - **Recreate token** issues a new secret on the same record, retains the selected projects, and starts a new lifetime. You need current access to at least one selected project. You can recreate expired and revoked tokens you own. Any previous secret stops working immediately. Copy the new secret and update the client.
 - **Revoke token** invalidates the credential and keeps its record. **Delete record** invalidates the credential and permanently removes the record.
 
-Expired tokens remain listed until deleted. Migration 013 revokes credentials issued before token ownership was introduced. Create replacements and update your MCP clients after upgrading. Restoring a Shipyard backup also requires issuing fresh MCP tokens.
+Expired tokens remain listed until deleted. Migration 013 revokes credentials issued before token ownership was introduced. Migration 017 preserves manually issued tokens and adds OAuth. After restoring a backup, issue fresh tokens and reconnect OAuth clients.
 
 Native dashboard ingress handles HTTPS automatically. With a separately managed proxy, set `SHIPYARD_ORIGIN` to the dashboard HTTPS origin and `SHIPYARD_MCP_TRUSTED_PROXY` to the proxy's exact peer IP as seen from Shipyard. The proxy must preserve the external host and overwrite `X-Forwarded-Proto` based on the client connection. Keep the upstream listener private to that proxy.
 

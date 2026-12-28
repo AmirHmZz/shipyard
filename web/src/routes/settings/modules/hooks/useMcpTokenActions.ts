@@ -13,6 +13,7 @@ import {
   mcpTokenInputSchema,
   mcpTokenRecreationSchema,
 } from "../generics";
+import { readMcpProjectForm } from "../utils";
 import { useDeleteMcpToken } from "./useDeleteMcpToken";
 import { useEditMcpTokenAccess } from "./useEditMcpTokenAccess";
 import { useIssueMcpToken } from "./useIssueMcpToken";
@@ -72,24 +73,14 @@ export function useMcpTokenActions() {
     event.preventDefault();
     if (pending || !action) return;
     const data = new FormData(event.currentTarget);
-    const projectIds = data.getAll("projectIds");
-    const permissions: Record<string, unknown[]> = {};
-    for (const entry of data.getAll("projectPermission")) {
-      if (typeof entry !== "string") continue;
-      const [project, permission] = entry.split(":");
-      if (project && permission) (permissions[project] ??= []).push(permission);
-    }
-    const projectPermissions = Object.keys(permissions).length
-      ? permissions
-      : undefined;
+    const access = readMcpProjectForm(data);
     const expiryDays = data.get("expiryDays");
 
     switch (action.kind) {
       case "create": {
         const parsed = z.safeParse(mcpTokenInputSchema, {
           name: data.get("name"),
-          projectIds,
-          projectPermissions,
+          ...access,
           expiryDays,
         });
         if (parsed.success) issue.mutate(parsed.data);
@@ -97,10 +88,7 @@ export function useMcpTokenActions() {
         break;
       }
       case "edit": {
-        const parsed = z.safeParse(mcpTokenAccessSchema, {
-          projectIds,
-          projectPermissions,
-        });
+        const parsed = z.safeParse(mcpTokenAccessSchema, access);
         if (parsed.success)
           edit.mutate({ id: action.id, ...parsed.data }, { onSuccess: close });
         else toastValidationError(parsed.error);

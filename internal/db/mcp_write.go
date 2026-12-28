@@ -39,12 +39,14 @@ func MCPWritePrincipal(ctx context.Context, q mcpQueryer, access MCPWriteAccess)
 	err := q.QueryRow(ctx, `SELECT u.id,u.admin,
 		COALESCE((SELECT value::text='true' FROM settings WHERE key='maintenance'),false)
 		FROM mcp_tokens token
+		LEFT JOIN mcp_oauth_grants oauth ON oauth.token_id=token.id
 		JOIN users u ON u.id=token.owner_id
 		JOIN mcp_token_projects scope ON scope.token_id=token.id
 		JOIN resources p ON p.id=scope.project_id
 		JOIN resources env ON env.parent_id=p.id AND env.team_id=p.team_id AND env.kind='environment'
 		JOIN resources target ON target.id=$2 AND target.kind=$3 AND target.team_id=p.team_id
 		WHERE token.token_hash=$1 AND token.revoked_at IS NULL AND token.expires_at>clock_timestamp()
+		AND `+mcpActiveOAuthAccess+`
 		AND $4=ANY(scope.permissions) AND (NOT $5 OR u.admin)
 		AND ($6 OR target.data->>'deleting' IS DISTINCT FROM 'true')
 		AND ($7='' OR target.name=$7)

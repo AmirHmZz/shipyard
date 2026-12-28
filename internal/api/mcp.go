@@ -78,22 +78,36 @@ func (a *API) mcpHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		fields := strings.Fields(r.Header.Get("Authorization"))
-		if len(r.Header.Values("Authorization")) != 1 || len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") ||
-			len(fields[1]) != len("syd_mcp_")+43 || !strings.HasPrefix(fields[1], "syd_mcp_") {
-			rejectMCPToken(w)
+		if len(r.Header.Values("Authorization")) != 1 || len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
+			a.rejectMCPToken(w, r, false)
+			return
+		}
+		token := fields[1]
+		isStatic := len(token) == len("syd_mcp_")+43 && strings.HasPrefix(token, "syd_mcp_")
+		isOAuth := len(token) == len(db.MCPOAuthAccessPrefix)+43 && strings.HasPrefix(token, db.MCPOAuthAccessPrefix)
+		if !isStatic && !isOAuth {
+			a.rejectMCPToken(w, r, true)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		r = r.WithContext(ctx)
-		if r.TLS == nil && a.dashboardProxyOrigin(r) == "" && !a.mcpProxyHTTPS(r) {
+		if !a.mcpRequestHTTPS(r) {
 			fail(w, http.StatusForbidden, "HTTPS is required")
 			return
 		}
-		hash := secure.Hash(fields[1])
+		hash := secure.Hash(token)
+		if isOAuth {
+			issuer := a.mcpOAuthIssuer(r)
+			if issuer == "" {
+				a.rejectMCPToken(w, r, true)
+				return
+			}
+			hash = db.MCPOAuthAccessHash(issuer+"/mcp", token)
+		}
 		id, err := a.Store.MCPTokenID(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) {
-			rejectMCPToken(w)
+			a.rejectMCPToken(w, r, true)
 			return
 		}
 		if err != nil {
@@ -114,9 +128,20 @@ func (a *API) mcpHandler() http.Handler {
 	})
 }
 
-func rejectMCPToken(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="shipyard-mcp"`)
+func (a *API) rejectMCPToken(w http.ResponseWriter, r *http.Request, invalid bool) {
+	challenge := `Bearer realm="shipyard-mcp"`
+	if issuer := a.mcpOAuthIssuer(r); issuer != "" {
+		challenge += fmt.Sprintf(`, resource_metadata="%s%s", scope="%s"`, issuer, mcpResourceMetadata, mcpOAuthScope)
+	}
+	if invalid {
+		challenge += `, error="invalid_token"`
+	}
+	w.Header().Set("WWW-Authenticate", challenge)
 	fail(w, http.StatusUnauthorized, "Valid Shipyard MCP token required")
+}
+
+func (a *API) mcpRequestHTTPS(r *http.Request) bool {
+	return r.TLS != nil || a.dashboardProxyOrigin(r) != "" || a.mcpProxyHTTPS(r)
 }
 
 func (a *API) mcpProxyHTTPS(r *http.Request) bool {
@@ -143,6 +168,7 @@ func registerMCPTool[In, Out any](a *API, server *mcp.Server, name, description 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: name, Description: description,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+		Meta:        mcp.Meta{"securitySchemes": []map[string]any{{"type": "oauth2", "scopes": []string{mcpOAuthScope}}}},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		credential, _ := ctx.Value(mcpTokenContextKey{}).(mcpCredential)
 		var out Out

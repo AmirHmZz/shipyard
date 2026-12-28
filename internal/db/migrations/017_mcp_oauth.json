@@ -1,0 +1,11 @@
+{
+  "name": "MCP OAuth connections",
+  "up": {
+    "classification": "non-destructive",
+    "impact": "Add OAuth connections alongside existing MCP tokens and project grants."
+  },
+  "down": {
+    "classification": "destructive",
+    "impact": "Disconnect OAuth clients and discard their grants. Existing manually issued MCP tokens are preserved."
+  }
+}

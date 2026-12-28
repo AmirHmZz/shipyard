@@ -87,7 +87,8 @@ func ExportWithFiles(ctx context.Context, s *db.Store, databaseURL, dataDir, pas
 	}
 	var dump bytes.Buffer
 	cmd, e := pgCommand(ctx, "pg_dump", databaseURL, "--format=custom", "--no-owner", "--no-acl",
-		"--exclude-table-data=public.mcp_tokens", "--exclude-table-data=public.mcp_token_projects")
+		"--exclude-table-data=public.mcp_tokens", "--exclude-table-data=public.mcp_token_projects",
+		"--exclude-table-data=public.mcp_oauth_grants", "--exclude-table-data=public.mcp_oauth_refresh_tokens")
 	if e != nil {
 		return nil, e
 	}

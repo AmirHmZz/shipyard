@@ -35,6 +35,7 @@ export {
   regenerateRecoveryCodesResponseSchema,
   downloadUpdateBackupResponseSchema,
   issuedMcpTokenSchema,
+  mcpOAuthConsentResponseSchema,
   mcpTokenActionSchema,
   mcpTokenAccessSchema,
   mcpTokenInputSchema,

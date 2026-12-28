@@ -57,13 +57,19 @@ export function McpTokenDialog({
       title: "Recreate token",
       description: `Issue a new secret for ${name} and start a fresh lifetime. Any previous secret stops working immediately.`,
     },
-    revoke: {
-      title: "Revoke token",
-      description: `Agents using ${name} will lose access immediately. The owner can recreate the token from this record later.`,
-    },
+    revoke: token?.oauth
+      ? {
+          title: "Disconnect ChatGPT",
+          description:
+            "ChatGPT will lose access immediately. To reconnect, authorize it again from ChatGPT.",
+        }
+      : {
+          title: "Revoke token",
+          description: `Agents using ${name} will lose access immediately. The owner can recreate the token from this record later.`,
+        },
     delete: {
       title: "Delete token record",
-      description: `Permanently remove ${name} and invalidate its secret. This action cannot be undone.`,
+      description: `Permanently remove ${name} and revoke its access. This action cannot be undone.`,
     },
   };
   const confirmation = mode === "revoke" || mode === "delete";
@@ -127,7 +133,7 @@ export function McpTokenDialog({
               </Button>
               <Button type="submit" variant="destructive" disabled={pending}>
                 {pending && <Spinner />}
-                {mode === "delete" ? "Delete record" : "Revoke token"}
+                {mode === "delete" ? "Delete record" : copy.revoke.title}
               </Button>
             </DialogFooter>
           </form>

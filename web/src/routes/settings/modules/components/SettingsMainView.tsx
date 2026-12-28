@@ -23,6 +23,7 @@ import { CertificateNetwork } from "./CertificateNetwork";
 import { DashboardAccess } from "./DashboardAccess";
 import { History } from "./History";
 import { McpAccess } from "./McpAccess";
+import { McpOAuthConsent } from "./McpOAuthConsent";
 import { PasswordSettings } from "./PasswordSettings";
 import { Security } from "./Security";
 import { SystemUpdates } from "./SystemUpdates";
@@ -56,6 +57,7 @@ export function SettingsMainView({ session }: SettingsMainViewProps) {
   const [params, setParams] = useSearchParams();
   const tabs = settingsTabs.filter((tab) => !tab.admin || session.user.admin);
   const requestedTab = params.get("tab");
+  const oauthRequest = params.get("mcpOAuth");
   const activeTab =
     tabs.find((tab) => tab.value === requestedTab)?.value ?? "security";
 
@@ -63,6 +65,7 @@ export function SettingsMainView({ session }: SettingsMainViewProps) {
     setParams({ tab });
   }
 
+  if (oauthRequest) return <McpOAuthConsent request={oauthRequest} />;
   if (activeTab === "alerts")
     return <Navigate replace to="/monitoring?view=defaults" />;
   return (
